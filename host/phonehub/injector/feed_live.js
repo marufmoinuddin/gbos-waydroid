@@ -1278,11 +1278,11 @@ function ensureSurface(recv, cb){
 // cannot be re-armed in a live agent, so ask the host to recycle the agent — a fresh load re-arms
 // llz.a and the relaunched window establishes normally.
 var lastRecastAt=0;
-function requestRecast(why, pkg){
+function requestRecast(why, pkg, nkey){
   if(Date.now()-lastRecastAt < 10000) return;      // both watch branches can see the same window
   lastRecastAt=Date.now();
-  log('WATCH',why+' — asking the host to recycle the agent for '+(pkg||'the clicked app'));
-  try{ send({gb:'recast', pkg:pkg||''}); }catch(e){}
+  log('WATCH',why+' — asking the host to recycle the agent for '+(nkey ? 'notification '+nkey : (pkg||'the clicked app')));
+  try{ send({gb:'recast', pkg:pkg||'', nkey:nkey||''}); }catch(e){}
 }
 var seenRecvIds={}, pumping=false;
 function attachToReceiver(rv){
@@ -1675,6 +1675,60 @@ function watchSurface(sv){
     if(!STOP) setTimeout(tick, 500);
   })();
 }
+
+// FIRST WINDOW FROM GBOS. A session started with no window of its own (--no-launch, the default since 2026-12-12, so
+// booting GBOS for something else opens nothing) has no receiver, and the watchers above only start once one exists.
+// With our own decoder the app's receiver is only a token (frames go relay -> GB_NDEC -> our SurfaceView, input through
+// the window's own input channel), so GBOS's window is served directly: no handshake, no agent recycle, nothing
+// unloaded (MEASURED 2026-12-12: recycling the agent for this window killed ambient on the unload, and the full cycle
+// that followed dropped the Cross-Device link). Without the native decoder the window needs a real receiver, which only
+// a fresh agent can get (llz.a cannot be re-armed in a live agent), so it is handed to the host as a recast - after a
+// grace period while the startup arm is still up, since GBOS's window may establish by itself then.
+var FW_GRACE_MS=10000, FIRST_WINDOW_TOKEN={standIn:'first window from GBOS'};
+function firstWindowWatch(){
+  var seen=0, seenAt=0;
+  log('WATCH','no App Cast window yet - waiting for GBOS to open one (1 s poll)');
+  (function tick(){
+    if(STOP || RECV) return;                                       // a receiver exists: the watchers above own it
+    if(!REATTACHING) Java.perform(function(){
+      try{
+        var System=Java.use('java.lang.System'), Activity=Java.use('android.app.Activity');
+        var win=null;
+        Java.choose(ACT_CLS,{
+          onMatch:function(x){ try{ var a=Java.cast(x, Activity); if(!a.isFinishing() && !a.isDestroyed()) win=x; }catch(e){} },
+          onComplete:function(){}
+        });
+        if(!win){ seen=0; return; }
+        var h=System.identityHashCode(win);
+        if(h===LAST_CLOSED_ACT_HASH) return;                         // already handed to the host
+        if(ndecAvailable()){
+          log('WATCH','App Cast window opened by GBOS - serving it with our own decoder (no handshake needed)');
+          REATTACHING=true;
+          attachToReceiver(FIRST_WINDOW_TOKEN);
+          return;
+        }
+        var armedFn=globalThis.__GB_LOOPBACK_ARMED, armed=armedFn ? !!armedFn() : true;
+        if(h!==seen){
+          seen=h; seenAt=Date.now();
+          if(armed){ log('WATCH','App Cast window opened by GBOS while the startup handshake is armed - giving it '+FW_GRACE_MS+' ms to establish by itself'); return; }
+        }
+        if(armed && Date.now()-seenAt < FW_GRACE_MS) return;
+        var pkg='', nkey='';
+        try{
+          var it=Java.cast(win, Activity).getIntent();
+          if(it){
+            var pn=it.getStringExtra('packageName'); if(pn!==null) pkg=''+pn;
+            var nk=it.getStringExtra('notificationKey'); if(nk!==null) nkey=''+nk;
+          }
+        }catch(e){}
+        LAST_CLOSED_ACT_HASH=h;                                      // ask once for this window
+        requestRecast('first App Cast window opened from GBOS (no native decoder)', pkg, nkey);
+      }catch(e){ if(watchErrs < 5){ watchErrs++; log('WARN','first-window tick: '+e); } }
+    });
+    if(!STOP && !RECV) setTimeout(tick, 1000);
+  })();
+}
+if(FO.firstWindowRecast) setTimeout(firstWindowWatch, 2000);
 
 // Revert every Java replacement this script installed. Entry-point rewrites are only safe to
 // leave behind while the script owns them; they must all be gone before the agent is unloaded.

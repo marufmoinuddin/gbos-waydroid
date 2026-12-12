@@ -338,12 +338,14 @@ watch_phone() {
 start_session() {
     local phone=$1 fresh=${2:-0}
     local args=(--no-restart --phone-app --input-agent)
-    # The session opens its own first cast window (Settings by default). TESTED 2026-11-28 with
-    # GB_LAUNCH_ON_START=0: the startup llz.a arm (45 s, appcast_loopback.js) expired with no Establish, and the
-    # first window GBOS opened afterwards stayed blank - a session's first window has to be its own. Kept as an
-    # option (no frame deadline applies without a launch) for when the handshake can be done without a window.
+    # No App Cast window at start: booting GBOS for something else (the Play Store, say) should not pop a phone
+    # window up. A session's first window has to be its own (TESTED 2026-11-28: GBOS's own first window stayed
+    # blank once the 45 s startup llz.a arm expired, because nothing was watching for it), so the agent takes over
+    # the first window GBOS opens: with our own decoder it serves that window directly (no handshake needed), and
+    # without it the session recycles the agent and reopens the window itself (appcast_session --no-launch).
+    # GB_LAUNCH_ON_START=1 restores the old behaviour: the phone screen opens at start.
     LAUNCHED=0
-    [ "${GB_LAUNCH_ON_START:-1}" = 1 ] && LAUNCHED=1
+    [ "${GB_LAUNCH_ON_START:-0}" = 1 ] && LAUNCHED=1
     kill_stale_relays
     # ALWAYS pass --no-restart here: stop_session (--safe-stop) already force-stopped and restarted
     # ambient before wait_cds ran, and wait_cds just waited for gb-hub-link to connect CDS on this
@@ -367,6 +369,7 @@ start_session() {
     fi
 
     [ "$LAUNCHED" = 1 ] || { args+=(--no-launch); note="$note (no window until GBOS opens one)"; }
+    WINDOW_TS=$([ "$LAUNCHED" = 1 ] && date +%s || echo "")
 
     # --no-restart: attach to the ambient that CDS is already living in. Force-stopping it here would
     # take the Cross-Device link down with it (see APPCAST_HANDOFF.md §3.1).
@@ -375,7 +378,6 @@ start_session() {
     SESS_OFFSET=$(wc -l <"$SESSLOG" 2>/dev/null || echo 0)
     "$PY" "$APPDIR/appcast_session.py" "${args[@]}" >>"$SESSLOG" 2>&1 &
     SESS_PID=$!
-    SESS_TS=$(date +%s)
     SESS_LAN=$(gb_lan_ip)
     FRAMES_OK=0
     log "session started (pid $SESS_PID)${note} — log: $SESSLOG"
@@ -395,6 +397,10 @@ lan_moved() {
 
 frames_since_start() {
     tail -n +"$(( ${SESS_OFFSET:-0} + 1 ))" "$SESSLOG" 2>/dev/null | grep -aq 'frame#'
+}
+
+window_opened_since_start() {
+    tail -n +"$(( ${SESS_OFFSET:-0} + 1 ))" "$SESSLOG" 2>/dev/null | grep -aqE 'App Cast window relaunched|serving it with our own decoder'
 }
 
 stream_ended_since_start() {
@@ -481,10 +487,11 @@ supervise() {
                 outcome=idle
                 break
             fi
-            # Only a window this session opened itself has a frame deadline; with none (the default), there is
-            # nothing to wait for until GBOS opens one.
-            if [ "$LAUNCHED" = 1 ] && [ "$FRAMES_OK" = 0 ] && [ $(( $(date +%s) - SESS_TS )) -ge "$FRAME_DEADLINE" ]; then
-                log "no frames ${FRAME_DEADLINE}s after launch — window armed but never established; recovering"
+            # Only a window this session opened itself has a frame deadline: with no window at start (the default)
+            # the clock starts when the session takes over the first window GBOS opened.
+            if [ -z "$WINDOW_TS" ] && window_opened_since_start; then WINDOW_TS=$(date +%s); fi
+            if [ -n "$WINDOW_TS" ] && [ "$FRAMES_OK" = 0 ] && [ $(( $(date +%s) - WINDOW_TS )) -ge "$FRAME_DEADLINE" ]; then
+                log "no frames ${FRAME_DEADLINE}s after the window opened — armed but never established; recovering"
                 outcome=noframes
                 stop_session
                 break

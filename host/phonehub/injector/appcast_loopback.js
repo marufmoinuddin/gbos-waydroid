@@ -820,6 +820,8 @@ Java.perform(function(){
   // (10 s from load) is too short to cover a slow adb `am start`: a missed Establish means no
   // kdk_A capture, no kdk_B, no sender, and the window opens to 0 frames.
   globalThis.__GB_LOOPBACK_ARM = function(ms){ armLlzWindow('host requested (window launch)', ms||20000); return true; };
+  // feed_live asks this before handing GBOS's own first App Cast window to the host: while armed it may establish by itself.
+  globalThis.__GB_LOOPBACK_ARMED = function(){ return llzAttached; };
 
   globalThis.__GB_LOOPBACK_SHUTDOWN = function(){
     try{ if(llzArmTimer){ clearTimeout(llzArmTimer); llzArmTimer=null; } }catch(e){}

@@ -51,6 +51,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -349,6 +350,7 @@ class Rig:
         # the old decoder with the old surface, and only a fresh agent (which re-arms llz.a) can get
         # the app to build a new one.
         self.recast = None
+        self.recast_nkey = None
 
     def _on_detached(self, *a):
         self.detached_reason = str(a[0]) if a else "unknown"
@@ -380,6 +382,7 @@ class Rig:
                 self.stream_end = payload
                 return
             if gb == "recast":
+                self.recast_nkey = payload.get("nkey") or None
                 self.recast = payload.get("pkg") or ""
                 return
             if gb == "ready":
@@ -799,10 +802,18 @@ def main():
     # scripts run; the bridge address is tried first and loopback second, inside connectHost().
     bridge_opts = '{"videoHost":"%s","inputHost":"%s"}' % (gbos_env.BRIDGE_IP, gbos_env.BRIDGE_IP)
     opts = f"Object.assign({bridge_opts},{args.opts})" if args.opts else bridge_opts
+    # --no-launch: no App Cast window at start (nothing to close when GBOS is booted for something else). The first
+    # window GBOS opens cannot establish by itself (TESTED 2026-11-28: blank), so the agent hands it to us as a recast
+    # (feed_live firstWindowRecast) and the recycle below reopens it as this session's own. Once the session has opened
+    # a window, a fresh agent must not take that window for GBOS's.
+    own_window = not args.no_launch
+
+    def agent_opts():
+        return opts if own_window else f"Object.assign({opts},{{firstWindowRecast:1}})"
 
     rig = Rig(serial, "ambient", args.runtime)
     try:
-        rig.attach(pid, opts)
+        rig.attach(pid, agent_opts())
         log(f"attached pid={pid} scripts={len(rig.scripts)}")
     except Exception as e:
         log(f"FATAL: attach failed: {type(e).__name__} {e}")
@@ -991,15 +1002,25 @@ def main():
         # ambient does die during the unload the supervisor's cycle takes over exactly as before.
         if rig.recast is not None:
             new_pkg = rig.recast or args.target
+            # A tapped notification's window carries its key instead of a package; keep it so the phone opens that
+            # notification, not just the app. Quoted: adb joins these into one remote shell line, and keys hold "|".
+            nkey_args = ["--es", "notificationKey", shlex.quote(rig.recast_nkey)] if rig.recast_nkey else []
             log(f"Phone Hub click -> {new_pkg}: recycling the agent in place "
                 f"(the retained receiver has no decoder left)")
             try:
+                # Revert the old agent's hooks before it goes: a bare detach unloads frida-agent with its Java
+                # replacements still installed (MEASURED 2026-12-12: ambient died on that unload, and the full cycle
+                # that followed dropped the Cross-Device link).
                 try:
-                    rig.session.detach()
-                except Exception:
-                    pass
+                    rig.shutdown()
+                except Exception as e:
+                    log(f"old agent shutdown: {type(e).__name__} {e}")
+                    try:
+                        rig.session.detach()
+                    except Exception:
+                        pass
                 fresh = Rig(serial, "ambient", args.runtime)
-                fresh.attach(pid, opts)
+                fresh.attach(pid, agent_opts())
                 for _ in range(60):
                     if fresh.ready:
                         break
@@ -1009,7 +1030,8 @@ def main():
                 except Exception as e:
                     log(f"armCast failed: {type(e).__name__} {e}")
                 adb(serial, "shell", "am start --user 10 -f 0x10008000 -n", ACT, "--es", "deviceId",
-                    DEVICE_ID, "--es", "packageName", new_pkg, "--el", "sessionId", "12345")
+                    DEVICE_ID, "--es", "packageName", new_pkg, *nkey_args, "--el", "sessionId", "12345")
+                own_window = True
                 rig = fresh
                 last_frames, last_frame_t = rig.frames, time.time()
                 log(f"agent recycled for {new_pkg} (ready={rig.ready}); App Cast window relaunched")
@@ -1059,7 +1081,7 @@ def main():
                 except Exception:
                     pass
                 new_rig = Rig(serial, "ambient", args.runtime)
-                new_rig.attach(pid, opts)
+                new_rig.attach(pid, agent_opts())
                 for _ in range(60):                    # give the scripts time to find the receiver
                     if new_rig.ready:
                         break
