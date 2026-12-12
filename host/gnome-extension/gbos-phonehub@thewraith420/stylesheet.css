@@ -450,3 +450,12 @@
     border: 2px solid rgba(53, 132, 228, 0.95);
     background-color: rgba(53, 132, 228, 0.12);
 }
+
+/* phone widgets on the desktop while the phone is not linked: the last picture, faded and grey, with a note */
+.gbos-dw-unlinked-label {
+    color: #ffffff;
+    font-weight: bold;
+    padding: 6px 12px;
+    background-color: rgba(0, 0, 0, 0.55);
+    border-radius: 999px;
+}

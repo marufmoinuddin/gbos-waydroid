@@ -402,7 +402,10 @@ final class PhoneBridge {
         }
 
         void offer(String line) {
-            if (!out.offer(line)) {         // peer away long enough to fill the queue: drop the oldest
+            // A PC that is not connected gets nothing queued: on connecting the queue is cleared and it gets a fresh
+            // snapshot anyway (notifications, its widgets' pictures), so saving lines for it only costs memory.
+            if (sock == null) return;
+            if (!out.offer(line)) {         // a slow PC: drop the oldest
                 out.poll();
                 out.offer(line);
             }

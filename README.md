@@ -66,8 +66,8 @@ GBOS is two things that work together:
   anywhere. Resize it by dragging its corner handle or with **Wider**, **Narrower**, **Taller** and **Shorter** in the
   right-click menu: like on the phone's home screen, a bigger widget can show more. **Zoom in** and **Zoom out** only
   make the picture bigger or smaller. A click that opens an app opens it in a phone window, and a widget that asks for
-  settings when you add it shows them in one. Each PC has its own widgets. Widgets don't count toward the four phone
-  windows. Not in a release yet: it is on `main` after v0.6.0-pre.
+  settings when you add it shows them in one. Each PC has its own widgets. While the phone is away, they keep their
+  last picture, faded and marked "Phone not linked". Widgets don't count toward the four phone windows. Not in a release yet: it is on `main` after v0.6.0-pre.
 
 * **Media, battery and focus.** What's playing on the phone shows in the desktop's media controls. A **battery panel**
   lists the phone and every Bluetooth device connected to it that reports a battery (a watch, earbuds with left, right

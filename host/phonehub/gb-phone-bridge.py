@@ -12,7 +12,7 @@ The GBOS Cast app (NotifListener + PhoneBridge.java) dials this on TCP 8093 and 
   {"t":"removed","key":K}                           {"t":"hb"}
   {"t":"hb"}                                        {"t":"dwctl","op":"providers|list|add|remove|tap|scroll|resize",...}
   {"t":"dwidget","id":N,"w":px,"h":px,"png":base64} (phone widgets for the desktop; see DeskWidgets.java)
-  {"t":"dwproviders|dwlist|dwadded|dwremoved|dwerror",...}
+  {"t":"dwproviders|dwlist|dwadded|dwremoved|dwerror",...}  (kept in desk-widgets/state.json, with "link": up or not)
   {"t":"dwopen","pkg":P,"key":"dw|P|token"}        (a tapped widget opens its app in a phone window; "dws|P|token":
   {"t":"dwsetup","pkg":P,"ok":bool}                  a widget being added shows its settings there, then dwsetup)
   ("call" is only there for a call notification, i.e. Android's CallStyle.)
@@ -123,6 +123,7 @@ class Bridge:
         self.notif_enabled = not os.path.exists(NOTIF_SYNC_OFF)
         self.quiet_replay = True  # until the first snapshot: the phone's replay of what it already had (no banners)
         self.conn = None          # the phone's socket
+        self.state_lock = threading.Lock()      # state.json for the desktop widgets: one writer at a time
         self.peer = None          # and its address
         self.media = gb_phone_media.PhoneMedia(
             self.bus, self.send, log, playing_file=gbos_env.run_path("gb-phone-media-playing")
@@ -412,6 +413,7 @@ class Bridge:
                 except OSError:
                     pass
             log(f"phone connected from {ip}")
+            self.set_link(True)
             threading.Thread(target=self._record_phone_ip, args=(ip,), daemon=True).start()
             threading.Thread(target=self._heartbeat, args=(conn,), daemon=True).start()
             for raw in f:
@@ -451,6 +453,7 @@ class Bridge:
                     self.conn = None
             if gone:
                 GLib.idle_add(lambda: (self.media.clear(), False)[1])
+                self.set_link(False)
             try:
                 conn.close()
             except OSError:
@@ -503,24 +506,32 @@ class Bridge:
             log(f"phone widget {m.get('op')}: {m.get('why')}")
         elif t in ("dwadded", "dwremoved"):
             log(f"phone widget {t[2:]}: {m.get('id')}")
-        os.makedirs(DESK_DIR, exist_ok=True)
-        path = os.path.join(DESK_DIR, "state.json")
-        try:
-            with open(path) as f:
-                st = json.load(f)
-        except (OSError, ValueError):
-            st = {}
-        st[t] = {k: v for k, v in m.items() if k != "t"}
-        st[t]["at"] = int(time.time() * 1000)      # ms: two answers of one kind within a second must both count
         if t == "dwremoved":
             try:
                 os.unlink(os.path.join(DESK_DIR, f"{int(m.get('id'))}.png"))
             except (OSError, TypeError, ValueError):
                 pass
-        tmp = path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(st, f)
-        os.replace(tmp, path)
+        self._write_state(t, {k: v for k, v in m.items() if k != "t"})
+
+    def set_link(self, up):
+        """Whether the phone is linked, so the desktop can show its widgets' pictures as old while it is not."""
+        self._write_state("link", {"up": bool(up)})
+
+    def _write_state(self, key, value):
+        value["at"] = int(time.time() * 1000)      # ms: two answers of one kind within a second must both count
+        with self.state_lock:
+            os.makedirs(DESK_DIR, exist_ok=True)
+            path = os.path.join(DESK_DIR, "state.json")
+            try:
+                with open(path) as f:
+                    st = json.load(f)
+            except (OSError, ValueError):
+                st = {}
+            st[key] = value
+            tmp = path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(st, f)
+            os.replace(tmp, path)
 
     def _widget_open(self, m):
         """A widget tapped on this desktop wants to open its app, or one being added wants its settings screen ("dws"
@@ -608,6 +619,7 @@ def open_notification(pkg, key):
 
 def main():
     bridge = Bridge()
+    bridge.set_link(False)              # until the phone connects
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("0.0.0.0", PORT))
@@ -641,6 +653,7 @@ def main():
     def _on_stop():
         log("stopping: closing active mirrored notifications")
         bridge.close_all()
+        bridge.set_link(False)
         loop.quit()
         return GLib.SOURCE_REMOVE
 

@@ -8,7 +8,8 @@
  * corner handle resizes it, and a right-click (or a long press) offers resizing, zoom and removal. Resizing happens on
  * the phone, in home-screen cells, so the widget lays itself out again and a bigger one can show more; zoom only
  * scales the picture on this PC. A tap that opens an app, and a new widget that asks for its settings, open a phone
- * window (gb-phone-bridge, "dwopen").
+ * window (gb-phone-bridge, "dwopen"). While the phone is not linked, each widget keeps its last picture, dimmed, with
+ * "Phone not linked since" the time the link went down.
  * Requests go to the phone through the bridge's local socket as {"t":"dwctl","op":...} lines.
  *
  * Where each widget sits and its zoom: ~/.config/gbos/desk-widgets.json (one entry per widget id; every PC keeps its
@@ -41,6 +42,7 @@ const LONG_PRESS_MS = 600;      // touch: hold this long without moving for the 
 const PROVIDERS_WAIT_S = 8;     // how long the picker waits for the phone's widget list
 const SCROLL_BATCH_MS = 80;     // wheel and touchpad scrolling go to the phone in batches this far apart
 const GRIP_PX = 28;             // a press this close to the bottom-right corner resizes instead of moving
+const UNLINKED_AFTER_MS = 5000; // a link that is back within this (an app update, a Wi-Fi blip) shows no change
 const VERTICAL_BOX_PROPS = Clutter.Orientation?.VERTICAL !== undefined
     ? {orientation: Clutter.Orientation.VERTICAL}
     : {vertical: true};
@@ -110,6 +112,9 @@ export class DeskWidgets {
         this._sizes = new Map();            // id -> the phone's {cw, ch, mincw, maxcw, minch, maxch} (from "dwlist")
         this._pending = new Set();          // ids whose picture changed, loaded on the next idle pass
         this._stateSeen = {};               // reply type -> "at" already acted on
+        this._linked = true;                // the bridge says whether the phone is linked ("link" in state.json)
+        this._unlinkedId = 0;
+        this._unlinkedAt = 0;               // when the link went down (ms)
         this._conf = _readJson(this._confPath) ?? {};
         if (typeof this._conf.widgets !== 'object' || this._conf.widgets === null)
             this._conf.widgets = {};
@@ -149,6 +154,10 @@ export class DeskWidgets {
         if (this._idleId) {
             GLib.Source.remove(this._idleId);
             this._idleId = 0;
+        }
+        if (this._unlinkedId) {
+            GLib.Source.remove(this._unlinkedId);
+            this._unlinkedId = 0;
         }
         this._closePicker();
         this._monitor?.cancel();
@@ -260,17 +269,30 @@ export class DeskWidgets {
             const zoom = z > 0 ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) : DEFAULT_ZOOM;
             const actor = new St.Widget({reactive: true, track_hover: true, accessible_name: 'Phone widget',
                 layout_manager: new Clutter.BinLayout()});
-            actor.set_content_scaling_filters(Clutter.ScalingFilter.TRILINEAR, Clutter.ScalingFilter.LINEAR);
+            // the picture is a child of its own, so it alone can be faded while the phone is not linked
+            const pic = new St.Widget({x_expand: true, y_expand: true});
+            pic.set_content_scaling_filters(Clutter.ScalingFilter.TRILINEAR, Clutter.ScalingFilter.LINEAR);
+            pic.add_effect_with_name('unlinked', new Clutter.DesaturateEffect({factor: 1.0, enabled: false}));
+            actor.add_child(pic);
+            const shade = new St.Widget({style_class: 'gbos-dw-unlinked', visible: false, x_expand: true,
+                y_expand: true, layout_manager: new Clutter.BinLayout()});
+            const note = new St.Label({style_class: 'gbos-dw-unlinked-label', x_expand: true, y_expand: true,
+                x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+            note.clutter_text.line_wrap = true;
+            note.clutter_text.set_line_alignment(Pango.Alignment.CENTER);
+            shade.add_child(note);
+            actor.add_child(shade);
             const grip = new St.Widget({style_class: 'gbos-dw-grip', visible: false, x_expand: true, y_expand: true,
                 x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END});
             actor.add_child(grip);
-            w = {id, actor, grip, zoom, width: 0, height: 0};
+            w = {id, actor, pic, grip, shade, note, zoom, width: 0, height: 0};
             actor.connect('event', (_a, ev) => this._onEvent(w, ev));
             actor.connect('notify::hover', () => this._showGrip(w));
             this._container.add_child(actor);
             this._widgets.set(id, w);
         }
-        w.actor.set_content(img.content);
+        w.pic.set_content(img.content);
+        this._showLinked(w);
         const resized = !fresh && (w.width !== img.width || w.height !== img.height);
         w.width = img.width;
         w.height = img.height;
@@ -370,6 +392,7 @@ export class DeskWidgets {
         if (!st)
             return;
         this._takeSizes(st.dwlist);
+        this._takeLink(st.link);
         const isNew = t => st[t] && Number(st[t].at) > 0 && st[t].at !== this._stateSeen[t];
         if (first) {
             for (const t of Object.keys(st))
@@ -416,6 +439,44 @@ export class DeskWidgets {
         }
         for (const w of this._widgets.values())
             this._showGrip(w);
+    }
+
+    /* The phone's link went down: after UNLINKED_AFTER_MS, every widget shows that its picture is old. */
+    _takeLink(link) {
+        const up = link?.up !== false;      // no word from the bridge yet: assume linked
+        if (up) {
+            if (this._unlinkedId) {
+                GLib.Source.remove(this._unlinkedId);
+                this._unlinkedId = 0;
+            }
+            if (!this._linked) {
+                this._linked = true;
+                this._widgets.forEach(w => this._showLinked(w));
+            }
+        } else if (this._linked && !this._unlinkedId) {
+            this._unlinkedAt = Number(link.at) || Date.now();
+            this._unlinkedId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, UNLINKED_AFTER_MS, () => {
+                this._unlinkedId = 0;
+                this._linked = false;
+                this._widgets.forEach(w => this._showLinked(w));
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
+
+    _showLinked(w) {
+        w.shade.visible = !this._linked;
+        w.pic.opacity = this._linked ? 255 : 110;
+        w.pic.get_effect('unlinked').enabled = !this._linked;
+        if (this._linked)
+            return;
+        let when = '';
+        const t = GLib.DateTime.new_from_unix_local(Math.floor(this._unlinkedAt / 1000));
+        if (t) {
+            const today = GLib.DateTime.new_now_local().format('%F') === t.format('%F');
+            when = `\nsince ${t.format(today ? '%-l:%M %p' : '%b %-d, %-l:%M %p').trim()}`;
+        }
+        w.note.text = `Phone not linked${when}`;
     }
 
     _resizable(id) {
