@@ -49,7 +49,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -104,6 +108,9 @@ final class DeskWidgets {
     private static final long TAP_REPLY_MS = 1500;      // a tap's click runs within this; its app opens on that PC
     private static final long PENDING_MS = 60_000;      // a held launch waits this long for its phone window
     private static final long SETUP_MS = 10 * 60_000;   // an unfinished widget setup is dropped after this
+    private static final String DWM_PREFIX = "64776d6f76650000";
+    private static final long WATCH_POLL_MS = 75;
+    private static final long WATCH_TOTAL_MS = 1500;
     static final int REQ_SETUP = 1;
 
     /** Launches held for a phone window, by token. Shared with OpenNotifActivity (same process). */
@@ -166,6 +173,9 @@ final class DeskWidgets {
     /** Main thread: the PC whose tap is being delivered, until tapReplyUntil. */
     private Consumer<JSONObject> tapReply;
     private long tapReplyUntil;
+    private final AtomicLong tapGen = new AtomicLong();
+    private volatile CompletableFuture<String> preTapD0;
+    private volatile long preTapGen = -1;
 
     /** Until when pictures go out at FAST_INTERVAL_MS (set on the main thread, read on the image thread). */
     private volatile long fastUntil;
@@ -484,10 +494,13 @@ final class DeskWidgets {
 
     private static String newToken() {
         byte[] b = new byte[16];
-        RANDOM.nextBytes(b);
-        StringBuilder t = new StringBuilder();
-        for (byte x : b) t.append(String.format("%02x", x));
-        return t.toString();
+        for (;;) {
+            RANDOM.nextBytes(b);
+            StringBuilder t = new StringBuilder();
+            for (byte x : b) t.append(String.format("%02x", x));
+            String s = t.toString();
+            if (!s.startsWith(DWM_PREFIX)) return s;
+        }
     }
 
     private void remove(int id, Consumer<JSONObject> reply) throws Exception {
@@ -520,6 +533,13 @@ final class DeskWidgets {
         tapReply = reply;
         tapReplyUntil = t + TAP_REPLY_MS;
         fastUntil = t + FAST_FOR_MS;
+        final long gen = tapGen.incrementAndGet();
+        final CompletableFuture<String> snap = new CompletableFuture<>();
+        preTapD0 = snap;
+        preTapGen = gen;
+        Thread snapThread = new Thread(() -> snap.complete(CastControl.helperD0Top(ctx)), "gb-dw-snap-" + gen);
+        snapThread.setDaemon(true);
+        snapThread.start();
         MotionEvent down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0);
         v.dispatchTouchEvent(down);
         down.recycle();
@@ -772,8 +792,91 @@ final class DeskWidgets {
                 int extraFlags, Bundle options) throws IntentSender.SendIntentException {
             PendingIntent pi = asPendingIntent(sender);
             if (pi != null && pi.isActivity() && openOnPc(pi, fillIn)) return;
+            Consumer<JSONObject> watchReply = null;
+            CompletableFuture<String> watchSnap = null;
+            long watchGen = -1;
+            if (pi != null && !pi.isActivity() && tapReply != null && SystemClock.uptimeMillis() <= tapReplyUntil) {
+                watchReply = tapReply;
+                tapReply = null;
+                watchSnap = preTapD0;
+                watchGen = preTapGen;
+            }
             super.startIntentSender(sender, fillIn, flagsMask, flagsValues, extraFlags, options);
+            if (watchReply != null) watchBroadcastLaunch(watchReply, watchSnap, watchGen);
         }
+    }
+
+    private static final class D0Top {
+        final int tid, atype;
+        final String pkg, comp;
+        final long lastActive;
+
+        D0Top(int tid, int atype, String pkg, String comp, long lastActive) {
+            this.tid = tid;
+            this.atype = atype;
+            this.pkg = pkg;
+            this.comp = comp;
+            this.lastActive = lastActive;
+        }
+
+        static D0Top parse(String line) {
+            if (line == null || !line.startsWith("d0top ")) return null;
+            String[] p = line.split(" ", 6);
+            if (p.length != 6) return null;
+            try {
+                return new D0Top(Integer.parseInt(p[1]), Integer.parseInt(p[2]), p[3], p[4], Long.parseLong(p[5]));
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+
+        static boolean isHomeOrSystem(String pkg) {
+            return "android".equals(pkg) || "com.android.systemui".equals(pkg) || "com.gbos.cast".equals(pkg)
+                    || "com.google.android.apps.nexuslauncher".equals(pkg) || "com.android.launcher3".equals(pkg);
+        }
+    }
+
+    /**
+     * A non-Activity PendingIntent (e.g. a BroadcastReceiver widget trampoline) ran on Display 0 after a tap: watch
+     * briefly for a newly opened standard task there so the tapping PC opens an Offstage window and moves it over.
+     */
+    private void watchBroadcastLaunch(Consumer<JSONObject> reply, CompletableFuture<String> snap, long gen) {
+        Thread t = new Thread(() -> {
+            String before = null;
+            try {
+                if (snap != null) before = snap.get(150, TimeUnit.MILLISECONDS);
+            } catch (Exception ignored) {
+            }
+            if (before == null || "d0top err".equals(before)) return;
+            D0Top beforeTop = D0Top.parse(before);
+            for (long elapsed = 0; elapsed < WATCH_TOTAL_MS; elapsed += WATCH_POLL_MS) {
+                try {
+                    Thread.sleep(WATCH_POLL_MS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (tapGen.get() != gen) return;
+                String curLine = CastControl.helperD0Top(ctx);
+                if (curLine == null || curLine.equals(before)) continue;
+                D0Top cur = D0Top.parse(curLine);
+                if (cur == null || cur.tid <= 0 || cur.atype != 1) continue;
+                if (!cur.pkg.matches("[A-Za-z0-9._]{1,256}") || D0Top.isHomeOrSystem(cur.pkg)) continue;
+                boolean changed = (beforeTop == null) || (cur.tid != beforeTop.tid)
+                        || !cur.comp.equals(beforeTop.comp) || (cur.lastActive > beforeTop.lastActive);
+                if (!changed) continue;
+                String token = String.format(Locale.US, DWM_PREFIX + "%016x", cur.tid & 0xffffffffL);
+                try {
+                    reply.accept(new JSONObject().put("t", "dwopen").put("pkg", cur.pkg)
+                            .put("key", "dw|" + cur.pkg + "|" + token));
+                    Log.i(TAG, "widget broadcast opened " + cur.pkg + " (task " + cur.tid
+                            + ") on display 0 -> opening on PC");
+                } catch (Exception ignored) {
+                }
+                return;
+            }
+        }, "gb-dw-watch-" + gen);
+        t.setDaemon(true);
+        t.start();
     }
 
     /** The same sender as a PendingIntent (both travel as the one binder), to ask what it starts. */

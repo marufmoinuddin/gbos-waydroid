@@ -24,6 +24,11 @@ final class OffstageStream {
     private static final int MAX_SESSIONS = 4;
     private static final String DEFAULT_SID = "default";
     private static final ConcurrentHashMap<String, Session> SESSIONS = new ConcurrentHashMap<>();
+    private static volatile long takeoverSuppressUntil = 0;
+
+    static void suppressTakeover() {
+        takeoverSuppressUntil = System.currentTimeMillis() + 3500;
+    }
 
     private static String sanitizeSid(String sid) {
         return (sid != null && sid.matches("[A-Za-z0-9._-]{1,64}")) ? sid : DEFAULT_SID;
@@ -598,7 +603,8 @@ final class OffstageStream {
                                 }
                                 if ("app".equals(mode) && displayId >= 0 && nowMs - lastFgCheckMs >= 500) {
                                     lastFgCheckMs = nowMs;
-                                    if (nowMs - lastLaunchMs >= 2500 && PanelPower.isInteractive()) {
+                                    if (nowMs - lastLaunchMs >= 2500 && nowMs >= takeoverSuppressUntil
+                                            && PanelPower.isInteractive()) {
                                         String pkg = curPkg;
                                         if (pkg != null && Main.topPackageOnDisplay(displayId) == null
                                                 && pkg.equals(Main.topPackageOnDisplay(0))) {

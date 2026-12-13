@@ -355,6 +355,11 @@ public class Main {
             out.write("denied\n".getBytes("US-ASCII"));
             out.flush();
             return;
+        } else if ("d0top".equals(cmd)) {
+            OffstageStream.suppressTakeover();
+            out.write((display0TopLine() + "\n").getBytes("UTF-8"));
+            out.flush();
+            return;
         } else if (!"cast status".equals(cmd)) {
             out.write("denied\n".getBytes("US-ASCII"));
             out.flush();
@@ -400,7 +405,7 @@ public class Main {
                 ShellCast.updateHost(s.getInetAddress().getHostAddress(), false);
                 String v = p[1];
                 try {
-                    if (v.equals("ping")) { out.write("pong v61 key fg close scroll cast rediscover privacy keyframe vwatch lockprompt vscreen osize agentport waitok phonesize pocket battery dnd ring unlock desktop tablet desktopshade desktophome audioroute mirrorportrait offstage2 offstageaudio offstagemulti offstagemodes offstagephonesize offstagephonedpi offstageallphonedpi files tlsunlock authdiscover applaptop tlscontrol applocal multipc appspull multipcnotifs offstagenotif offstagetakeover offstagephonetakeover netmove peerfind offstagemovetask desktopwindows widgetbind desktop300 desktopnav rightclick latency frameend desktopbare btdevices btnearby btcaseclosed\n".getBytes()); out.flush(); }
+                    if (v.equals("ping")) { out.write("pong v62 key fg close scroll cast rediscover privacy keyframe vwatch lockprompt vscreen osize agentport waitok phonesize pocket battery dnd ring unlock desktop tablet desktopshade desktophome audioroute mirrorportrait offstage2 offstageaudio offstagemulti offstagemodes offstagephonesize offstagephonedpi offstageallphonedpi files tlsunlock authdiscover applaptop tlscontrol applocal multipc appspull multipcnotifs offstagenotif offstagetakeover offstagephonetakeover netmove peerfind offstagemovetask desktopwindows widgetbind desktop300 desktopnav rightclick latency frameend desktopbare btdevices btnearby btcaseclosed dwidgetmove\n".getBytes()); out.flush(); }
                     else if (v.equals("target") && p.length >= 3) {
                         if ("mirror".equals(p[2])) {
                             CONN_TARGET.set(1);
@@ -1078,6 +1083,39 @@ public class Main {
             System.out.println("VSCREEN top-app query failed: " + t);
         }
         return null;
+    }
+
+    /** Topmost non-always-on-top task on Display 0 (whether screen/keyguard is on or off). */
+    static String display0TopLine() {
+        try {
+            Object ab = Class.forName("android.os.ServiceManager").getMethod("getService", String.class)
+                    .invoke(null, "activity_task");
+            Object atm = Class.forName("android.app.IActivityTaskManager$Stub")
+                    .getMethod("asInterface", Class.forName("android.os.IBinder")).invoke(null, ab);
+            java.util.List<?> infos = (java.util.List<?>) atm.getClass()
+                    .getMethod("getAllRootTaskInfosOnDisplay", int.class).invoke(atm, 0);
+            if (infos != null) {
+                for (Object o : infos) {
+                    if (!(o instanceof android.app.TaskInfo)) continue;
+                    android.app.TaskInfo t = (android.app.TaskInfo) o;
+                    if (t.topActivity == null || t.configuration == null) continue;
+                    android.app.WindowConfiguration wc = t.configuration.windowConfiguration;
+                    if (wc.isAlwaysOnTop() || wc.getWindowingMode() == android.app.WindowConfiguration.WINDOWING_MODE_PINNED) {
+                        continue;
+                    }
+                    int tid = t.taskId;
+                    int atype = wc.getActivityType();
+                    String pkg = t.topActivity.getPackageName();
+                    String comp = t.topActivity.flattenToShortString();
+                    long lastActive = t.lastActiveTime;
+                    return "d0top " + tid + " " + atype + " " + pkg + " " + comp + " " + lastActive;
+                }
+            }
+            return "d0top none";
+        } catch (Throwable t) {
+            System.out.println("VSCREEN d0top query failed: " + t);
+            return "d0top err";
+        }
     }
 
     static boolean isHomeOrSystem(String pkg) {

@@ -456,9 +456,51 @@ final class VirtualScreen {
         }
     }
 
+    private static final String DWM_PREFIX = "64776d6f76650000";
+
+    /** Open a phone notification via OpenNotifActivity directly on an Offstage VirtualDisplay,
+     *  or move an already-launched Display-0 task onto displayId when keyHex encodes a dwmove token. */
+    static void moveTaskToDisplay(int displayId, String pkg, int rootTaskId) {
+        if (displayId < 0 || pkg == null || !pkg.matches("[A-Za-z0-9._]{1,256}")) return;
+        if (rootTaskId > 0 && rootTaskDisplay(rootTaskId) == 0) {
+            String out = shOut("am display move-stack " + rootTaskId + " " + displayId);
+            if (!out.contains("Error") && !out.contains("Exception") && rootTaskDisplay(rootTaskId) == displayId) {
+                System.out.println("VSCREEN moved widget task " + pkg + " (root task " + rootTaskId
+                        + ") from display 0 to display " + displayId);
+                return;
+            }
+            System.out.println("VSCREEN move widget task " + pkg + " (root task " + rootTaskId + ") failed: " + out.trim());
+        }
+        openOnDisplay(displayId, pkg);
+    }
+
+    private static String decodeHexUtf8(String hex) {
+        if (hex == null || (hex.length() & 1) != 0) return null;
+        try {
+            byte[] b = new byte[hex.length() / 2];
+            for (int i = 0; i < b.length; i++) {
+                b[i] = (byte) Integer.parseInt(hex.substring(2 * i, 2 * i + 2), 16);
+            }
+            return new String(b, "UTF-8");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** Open a phone notification via OpenNotifActivity directly on an Offstage VirtualDisplay. */
     static void openNotifOnDisplay(int displayId, String keyHex) {
         if (displayId < 0 || keyHex == null || !keyHex.matches("[0-9a-fA-F]{2,2048}")) return;
+        String decoded = decodeHexUtf8(keyHex);
+        if (decoded != null && decoded.startsWith("dw|")) {
+            String[] parts = decoded.split("\\|", 4);
+            if (parts.length == 3 && parts[1].matches("[A-Za-z0-9._]{1,256}")
+                    && parts[2].length() == 32 && parts[2].startsWith(DWM_PREFIX)
+                    && parts[2].matches("[0-9a-f]{32}")) {
+                int rootId = (int) Long.parseLong(parts[2].substring(16), 16);
+                moveTaskToDisplay(displayId, parts[1], rootId);
+                return;
+            }
+        }
         try {
             java.lang.Process p = Runtime.getRuntime().exec(new String[]{
                     "am", "start", "--display", String.valueOf(displayId),

@@ -42,6 +42,12 @@ final class CastControl {
         return reply != null && reply.startsWith("desktop ") ? reply : null;
     }
 
+    /** Query Display 0's topmost root task ("d0top <tid> <type> <pkg> <comp> <lastActive>" or "d0top none"). */
+    static String helperD0Top(Context c) {
+        String reply = helperRaw(c, "d0top", 1000);
+        return reply != null && reply.startsWith("d0top ") ? reply : null;
+    }
+
     private static String helperRaw(Context c, String cmd, int timeoutMs) {
         String secret = c.getSharedPreferences(Link.PREFS, Context.MODE_PRIVATE).getString("secret", "");
         if (secret.isEmpty()) return null;
