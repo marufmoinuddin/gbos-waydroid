@@ -30,6 +30,9 @@ Behaviour (chosen 2026-11-29):
   * a call gets the phone's own call buttons (Answer / Decline, or Hang up) and the phone presses them; an incoming call
     is critical, so its banner stays up (and shows through Do Not Disturb) until it is answered, declined or missed.
     Closing a call banner here only hides it; the call itself is never touched by that.
+  * with the phone connected to this PC over Bluetooth, the call buttons go over Bluetooth hands-free instead, and the
+    call's sound follows where it was answered: here -> this PC's speakers and mic, on the phone -> stays on the phone,
+    with "Talk here" on the banner to move it (gb_phone_calls.py).
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib"))
@@ -37,6 +40,8 @@ import gbos_env  # noqa: E402
 import gbos_files_tls  # noqa: E402  TLS for what the phone sends us
 import gb_phone_extras  # noqa: E402  phone battery + Do Not Disturb sync
 import gb_phone_media  # noqa: E402  phone now-playing as an MPRIS player
+import gb_phone_calls  # noqa: E402  call buttons + call audio over Bluetooth hands-free
+import gb_phone_contacts  # noqa: E402  the phone's contacts over Bluetooth phonebook access, for the Call dialog
 import base64
 import hashlib
 import ipaddress
@@ -69,6 +74,11 @@ NOTIF_BUS, NOTIF_PATH, NOTIF_IFACE = "org.freedesktop.Notifications", "/org/free
 REASON_DISMISSED = 2         # NotificationClosed reason: closed by the user
 URGENCY_LOW, URGENCY_NORMAL, URGENCY_CRITICAL = 0, 1, 2
 CALL_ACTIONS = {"call-answer": "answer", "call-decline": "decline", "call-hangup": "hangup"}
+TALK_HERE = "call-talk-here"     # Bluetooth only: move a call that is up on the phone to this PC's speakers and mic
+# The Phone Hub menu's call section reads this (the extension watches it); written only when it changes.
+CALL_STATE = gbos_env.run_path("gb-phone-call.json")
+CONTACTS_TTL_S = 600             # the Call dialog re-reads the phone's contacts at most every 10 minutes
+MIC_CHOICE_S = 120               # the Call dialog's mic button holds for a call placed this soon after
 
 
 def log(msg):
@@ -130,6 +140,15 @@ class Bridge:
         )
         self.extras = gb_phone_extras.PhoneExtras(self.phone_ip, log)
         self.extras.start()
+        self._call_since = {}     # call id -> when it went up (ms), for the call section's timer
+        self._call_board = None   # what CALL_STATE holds
+        self._mic_before_call = None  # this PC's mic mute from before a call talking here (None: no such call)
+        self._mic_set_at = -1e9       # when the mic was last switched from here outside a call (Call dialog)
+        self._mic_adopt = True        # a call already talking here at start: leave the mic as it is
+        self._contacts, self._contacts_at, self._contacts_lock = None, 0.0, threading.Lock()
+        self.calls = gb_phone_calls.HfpCalls(self.bus, log, self._redraw_calls, self._publish_calls)
+        self._publish_calls()
+        self._mic_adopt = False
         os.makedirs(ICON_DIR, exist_ok=True)
         self.bus.signal_subscribe(NOTIF_BUS, NOTIF_IFACE, "ActionInvoked", NOTIF_PATH, None,
                                   Gio.DBusSignalFlags.NONE, self._on_action)
@@ -155,16 +174,18 @@ class Bridge:
                 return False
 
     # ---- GNOME notifications
-    @staticmethod
-    def _call_actions(call):
+    def _call_actions(self, call):
         """The phone's own call buttons, in the phone's order. A call that is ringing shows Answer / Decline; once it
-        is up, Hang up. (Some apps give an incoming call only a hang-up intent for declining.)"""
+        is up, Hang up - and Talk here, if its sound is still on a phone connected to this PC over Bluetooth. (Some
+        apps give an incoming call only a hang-up intent for declining.)"""
         acts = []
         if call.get("answer"):
             acts += ["call-answer", "Answer"]
         if call.get("type") == "ongoing" or not call.get("answer"):
             if call.get("hangup") or call.get("decline"):
                 acts += ["call-hangup", "Hang up"]
+            if call.get("type") == "ongoing" and self.calls.can_talk_here():
+                acts += [TALK_HERE, "Talk here"]
         elif call.get("decline") or call.get("hangup"):
             acts += ["call-decline", "Decline"]
         return acts
@@ -183,6 +204,10 @@ class Bridge:
         urgency = URGENCY_LOW if n.get("silent") else URGENCY_NORMAL
         if call and call.get("type") == "incoming" and not n.get("silent"):
             urgency = URGENCY_CRITICAL     # stays on screen until answered / declined / missed, and through DND
+        elif call and call.get("type") == "ongoing" and self.calls.sound_here():
+            # Talking on this PC: keep Hang up on screen until the call ends. As a normal banner it slid away after a
+            # few seconds and Hang up was only in the clock menu (MEASURED 2026-12-12: hung up via the phone mirror).
+            urgency = URGENCY_CRITICAL
         elif quiet:
             urgency = URGENCY_LOW
         # Resident: clicking keeps it in the panel (GNOME otherwise deletes a clicked notification, so one clicked while
@@ -201,6 +226,13 @@ class Bridge:
                                              title, n.get("text") or "", actions, hints, -1)),
             GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
         return res.unpack()[0]
+
+    def _redraw_calls(self):
+        """Redraw the banners of calls that are up (quietly: no new banner), so Talk here shows or goes."""
+        for key, cur in list(self.by_key.items()):
+            n = self.last_notifs.get(key)
+            if cur.get("call") and n and (n.get("call") or {}).get("type") == "ongoing":
+                self._notify(n, cur["id"], quiet=True)
 
     def _close(self, nid):
         self.closing.add(nid)
@@ -272,6 +304,8 @@ class Bridge:
         self.by_id[nid] = key
         self._save_active_ids()
         log(f"notif: {pkg} (id={nid}){' (replay, no banner)' if quiet else ''}")
+        if call:
+            self._publish_calls()
 
     def remove(self, key):
         self.last_notifs.pop(key, None)
@@ -282,6 +316,8 @@ class Bridge:
             self._close(cur["id"])
             self._save_active_ids()
             log(f"removed: {cur['pkg']} (id={cur['id']})")
+            if cur.get("call"):
+                self._publish_calls()
 
     def reconcile(self, keys):
         """After a reconnect: anything we still show that the phone no longer has was cleared while we were apart."""
@@ -301,17 +337,149 @@ class Bridge:
         cur = self.by_key.get(key, {})
         pkg = cur.get("pkg", "")
         self.activated.add(nid)
-        if action in CALL_ACTIONS:
-            ok = self.send({"t": "callctl", "key": key, "action": CALL_ACTIONS[action]})
-            log(f"call {CALL_ACTIONS[action]} {'sent' if ok else 'NOT sent (phone not connected)'}")
-            if not ok:
-                _notify_info("Phone not connected", "The call is still on your phone: answer or decline it there.")
+        if action in CALL_ACTIONS or action == TALK_HERE:
+            self.call_action(CALL_ACTIONS.get(action, "talk-here"), key)
         elif action == "default" and cur.get("call"):
             pass                       # the call's own screen stays on the phone (see _notify)
         elif action == "default":
             threading.Thread(target=self._open_or_prompt, args=(pkg, key), daemon=True).start()
         elif action == "reply":
             threading.Thread(target=self._ask_reply, args=(key,), daemon=True).start()
+
+    # ---- calls: one path for the banner's buttons and the Phone Hub menu's call section
+    def call_action(self, op, key=""):
+        """answer | decline | hangup | talk-here | mic | mute | unmute | dial:<number> | tones:<digits>. Returns
+        {"ok": bool, "error": str} (mic / mute / unmute also {"muted": bool}: this PC's mic as GNOME has it). Bluetooth first: it reaches the phone even when the Wi-Fi link is down, as it can be
+        during a call; answer / decline / hangup fall back to the phone pressing its own call buttons."""
+        if op == "mic":
+            return {"ok": True, "muted": _mic_muted()}
+        if op in ("mute", "unmute"):
+            ok = _set_mic_muted(op == "mute")
+            if self._mic_before_call is None:               # switched before a call: the Call dialog's mic button
+                self._mic_set_at = time.monotonic()
+            self._publish_calls()
+            return {"ok": ok, "muted": _mic_muted()}
+        if self.calls.act(op):
+            verb = op.split(":")[0]
+            log(f"call {verb} sent over Bluetooth")
+            if verb in ("answer", "dial", "talk-here"):
+                # Taking a call here means talking: the mic goes on now, before its sound arrives, unless the Call
+                # dialog's mic button was set just before this call was placed from it.
+                self._mic_call_start(keep=verb == "dial" and time.monotonic() - self._mic_set_at < MIC_CHOICE_S)
+            if op == "talk-here":
+                self._redraw_calls()                        # the same banner, without Talk here
+            self._publish_calls()
+            return {"ok": True}
+        if op in ("answer", "decline", "hangup"):
+            if not key:                                     # from the menu: the one call the phone shows
+                keys = [k for k, n in self.last_notifs.items() if n.get("call") and k in self.by_key]
+                key = keys[0] if len(keys) == 1 else ""
+            ok = bool(key) and self.send({"t": "callctl", "key": key, "action": op})
+            log(f"call {op} {'sent' if ok else 'NOT sent (phone not connected)'}")
+            if not ok:
+                _notify_info("Phone not connected", "The call is still on your phone: answer or decline it there.")
+            return {"ok": ok, "error": "" if ok else "phone not connected"}
+        if op.startswith("dial:"):
+            return {"ok": False, "error": "Connect the phone to this PC over Bluetooth to call from here."}
+        if op == "talk-here":
+            _notify_info("Call not moved", "The phone is not connected to this PC over Bluetooth any more.")
+        return {"ok": False, "error": "no call to act on"}
+
+    def _call_entries(self):
+        """The calls for the menu: from Bluetooth when the phone is connected for calls (state, number, where the sound
+        is), else from the phone's call notifications. Names come from the notification, else from the contacts."""
+        notif = [(k, n) for k, n in self.last_notifs.items() if n.get("call") and k in self.by_key]
+        out = []
+        hfp = self.calls.info()
+        if hfp:
+            for c in hfp:
+                ringing = c["state"] in ("incoming", "waiting")
+                match = [(k, n) for k, n in notif if (n["call"].get("type") == "incoming") == ringing]
+                key, n = match[0] if len(match) == 1 else ("", {})
+                state = {"incoming": "ringing"}.get(c["state"], c["state"])
+                can = ["answer", "decline"] if ringing else ["hangup"]
+                if not ringing:
+                    can += ["mute"] if c["sound"] == "pc" else ["talk-here"]
+                    if c["state"] == "active":
+                        can += ["keypad"]
+                out.append({"id": c["id"], "key": key, "state": state, "number": c["number"], "sound": c["sound"],
+                            "name": n.get("title") or (n.get("call") or {}).get("caller") or c["name"]
+                            or self._contact_name(c["number"]), "can": can})
+        else:
+            for k, n in notif:
+                call = n["call"]
+                ringing = call.get("type") == "incoming"
+                can = ([a for a in ("answer", "decline") if call.get(a) or (a == "decline" and call.get("hangup"))]
+                       if ringing else (["hangup"] if call.get("hangup") or call.get("decline") else []))
+                out.append({"id": k, "key": k, "state": "ringing" if ringing else "active", "number": "",
+                            "sound": "phone", "name": n.get("title") or call.get("caller") or "", "can": can})
+        now = int(time.time() * 1000)
+        live = {e["id"] for e in out if e["state"] in ("active", "held")}
+        self._call_since = {i: t for i, t in self._call_since.items() if i in live}
+        for e in out:
+            e["since"] = self._call_since.setdefault(e["id"], now) if e["id"] in live else 0
+        return out
+
+    def _mic_call_start(self, keep=False):
+        """A call's sound came to this PC: note the mic's mute and switch the mic on (keep: leave it as it is)."""
+        if self._mic_before_call is not None:
+            return
+        self._mic_before_call = muted = _mic_muted()
+        if muted and not (keep or self._mic_adopt):
+            if _set_mic_muted(False):
+                log("mic switched on for the call (it was muted; muted again when the call ends)")
+
+    def _mic_call_end(self):
+        """No call talks here any more: the mic goes back to how it was before the call."""
+        before, self._mic_before_call = self._mic_before_call, None
+        if before is not None and _mic_muted() != before:
+            if _set_mic_muted(before):
+                log(f"call over: mic {'muted again' if before else 'switched back on'} as it was before the call")
+
+    def _publish_calls(self):
+        entries = self._call_entries()
+        # Sound on this PC for a call that is up (a ringing call can be "pc" only for the phone's in-band ring tone).
+        if any(e["sound"] == "pc" and e["state"] not in ("ringing", "waiting") for e in entries):
+            self._mic_call_start()                          # e.g. the phone sent the call's sound here itself
+        elif self._mic_before_call is not None and not any(e["sound"] == "pc" for e in entries):
+            self._mic_call_end()
+        board = {"v": 1, "bt": self.calls.available(), "calls": entries,
+                 "muted": _mic_muted() if any(e["sound"] == "pc" for e in entries) else False}
+        if board != self._call_board:
+            self._call_board = board
+            try:
+                tmp = CALL_STATE + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(board, f)
+                os.replace(tmp, CALL_STATE)
+            except OSError:
+                pass
+        return False
+
+    def contacts(self):
+        """{"contacts": [{name, numbers}], "error": str}: the phone's contacts over Bluetooth, cached for a while."""
+        with self._contacts_lock:
+            if self._contacts is not None and time.time() - self._contacts_at < CONTACTS_TTL_S:
+                return {"contacts": self._contacts}
+            addr = self.calls.address()
+            if not addr:
+                return {"contacts": self._contacts or [], "error": "The phone is not connected over Bluetooth."}
+            try:
+                self._contacts, self._contacts_at = gb_phone_contacts.pull(addr), time.time()
+                log(f"contacts: {len(self._contacts)} read from the phone over Bluetooth")
+                return {"contacts": self._contacts}
+            except gb_phone_contacts.ContactsError as e:
+                log(f"contacts: {e}")
+                return {"contacts": self._contacts or [], "error": "Allow contact access for this PC on the phone."}
+
+    def _contact_name(self, number):
+        tail = re.sub(r"\D", "", number or "")[-10:]
+        if not tail or not self._contacts:
+            return ""
+        for p in self._contacts:
+            if any(re.sub(r"\D", "", n)[-10:] == tail for n in p["numbers"]):
+                return p["name"]
+        return ""
 
     def _open_or_prompt(self, pkg, key, what="notification"):
         """A clicked phone notification (or a tapped desktop widget's app, what="widget"): open it in its own window on
@@ -567,7 +735,8 @@ class Bridge:
             pass
 
     def control(self, conn):
-        """One local client: JSON lines, only {"t":"dwctl",...} is passed on to the phone. Answers {"ok":bool}."""
+        """One local client: JSON lines. {"t":"dwctl",...} is passed on to the phone ({"ok":bool});
+        {"t":"callui","op":...,"key":...} acts on a call (see call_action); {"t":"contacts"} gives the phone's contacts."""
         with conn:
             f = conn.makefile("rwb")
             for raw in f:
@@ -575,8 +744,19 @@ class Bridge:
                     m = json.loads(raw)
                 except ValueError:
                     m = None
-                ok = isinstance(m, dict) and m.get("t") == "dwctl" and self.send(m)
-                f.write(json.dumps({"ok": bool(ok)}).encode() + b"\n")
+                t = m.get("t") if isinstance(m, dict) else None
+                if t == "callui":
+                    op = str(m.get("op", ""))
+                    if op == "dial":
+                        op = "dial:" + re.sub(r"[^0-9+*#]", "", str(m.get("number", "")))
+                    elif op == "tones":
+                        op = "tones:" + re.sub(r"[^0-9*#ABCD]", "", str(m.get("digits", "")))
+                    reply = _on_main(lambda: self.call_action(op, str(m.get("key", ""))))
+                elif t == "contacts":
+                    reply = self.contacts()
+                else:
+                    reply = {"ok": bool(t == "dwctl" and self.send(m))}
+                f.write(json.dumps(reply).encode() + b"\n")
                 f.flush()
 
     @staticmethod
@@ -590,6 +770,38 @@ class Bridge:
             os.replace(tmp, os.path.join(ICON_DIR, pkg + ".png"))
         except (OSError, ValueError):
             pass
+
+
+def _on_main(fn, timeout=15):
+    """Run fn on the main loop (where the D-Bus call state lives) and wait for its result."""
+    box, done = {}, threading.Event()
+
+    def run():
+        try:
+            box["r"] = fn()
+        except Exception as e:           # noqa: BLE001  the control client gets an answer whatever happens
+            box["r"] = {"ok": False, "error": str(e)}
+        done.set()
+        return False
+    GLib.idle_add(run)
+    return box["r"] if done.wait(timeout) else {"ok": False, "error": "timed out"}
+
+
+def _mic_muted():
+    try:
+        r = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"], capture_output=True, text=True, timeout=3)
+        return "[MUTED]" in r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _set_mic_muted(mute):
+    """Mute or unmute this PC's microphone (the same switch as GNOME's own mic mute)."""
+    try:
+        return subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1" if mute else "0"],
+                              capture_output=True, timeout=3).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def _notify_info(summary, body):

@@ -1,0 +1,247 @@
+"""Phone calls over Bluetooth hands-free (HFP), through PipeWire's org.pipewire.Telephony service.
+
+When the phone is connected to this PC over Bluetooth, gb-phone-bridge hands the call banner's buttons to this module
+first: Answer / Decline / Hang up go to the phone as Bluetooth hands-free commands, which work whatever the Wi-Fi link
+is doing (MEASURED 2026-12-11: once the phone used Bluetooth for calls its Wi-Fi link to the PCs dropped mid-call, and
+Hang up from the banner was lost). Without a Bluetooth call to act on, the bridge falls back to the phone link.
+
+The call's sound follows where it was answered. This PC refuses the phone's call audio (RejectSCO) unless the call was
+answered here, so a call answered on the phone stays on the phone; answered from the banner it plays on this PC's
+speakers and mic (WirePlumber links the hands-free nodes by itself). "Talk here" on the banner of a call that is already
+up on the phone moves it to this PC. When the phone has no calls left, refusing is switched back on.
+
+Needs PipeWire with native HFP and its Telephony service (PipeWire 1.4 / WirePlumber 0.5 or later); without it every
+method returns False and the bridge uses the phone link as before.
+"""
+import time
+
+from gi.repository import Gio, GLib
+
+SERVICE = "org.pipewire.Telephony"
+ROOT = "/org/pipewire/Telephony"
+OM = "org.freedesktop.DBus.ObjectManager"
+PROPS = "org.freedesktop.DBus.Properties"
+AG = "org.pipewire.Telephony.AudioGateway1"
+TRANSPORT = "org.pipewire.Telephony.AudioGatewayTransport1"
+CALL = "org.pipewire.Telephony.Call1"
+
+DIAL_GRACE_S = 10     # a number just dialled from here: how long its call may take to show up before we give up on it
+RINGING = ("incoming", "waiting")
+UP = ("active", "dialing", "alerting", "held")
+
+
+class HfpCalls:
+    def __init__(self, bus, log, on_talk_here_changed=None, on_calls_changed=None):
+        self.bus = bus
+        self.log = log
+        self.here = set()          # audio gateways (phones) whose current call was answered or moved to this PC
+        # The phone's call notification and the Bluetooth call state change separately, in either order; whoever draws
+        # the banner is told when "Talk here" should appear or go, or the call's sound arrives here or leaves.
+        self.on_talk_here_changed = on_talk_here_changed
+        self.offered = (False, False)    # (Talk here offered, the call's sound is here) when last drawn
+        self.on_calls_changed = on_calls_changed     # any change at all (the Phone Hub menu's call section)
+        self.dialled = {}          # audio gateway -> when a number was dialled there from this PC (monotonic)
+        for sig, iface in (("InterfacesAdded", OM), ("InterfacesRemoved", OM), ("PropertiesChanged", PROPS)):
+            bus.signal_subscribe(SERVICE, iface, sig, None, None, Gio.DBusSignalFlags.NONE, self._on_change)
+        GLib.idle_add(self._settle)
+
+    # ---- reading the service
+    def _managed(self, path):
+        try:
+            r = self.bus.call_sync(SERVICE, path, OM, "GetManagedObjects", None,
+                                   GLib.VariantType("(a{oa{sa{sv}}})"), Gio.DBusCallFlags.NONE, 3000, None)
+            return r.unpack()[0]
+        except GLib.Error:
+            return {}               # no Telephony service, or no phone connected
+
+    def _objects(self):
+        # The root lists the phones (audio gateways); each phone is an object manager of its own for its calls
+        # (MEASURED 2026-12-12, PipeWire 1.4.2: /org/pipewire/Telephony/ag1/call1 only under ag1).
+        objs = self._managed(ROOT)
+        for ag in [p for p, ifs in objs.items() if AG in ifs]:
+            objs.update(self._managed(ag))
+        return objs
+
+    @staticmethod
+    def _owner(path, objs, iface):
+        """The object with `iface` that `path` belongs to: itself or its nearest parent."""
+        p = path
+        while p and p != "/":
+            if iface in objs.get(p, {}):
+                return p
+            p = p.rsplit("/", 1)[0]
+        return None
+
+    def _transports(self, objs, ag=None):
+        return [p for p, ifs in objs.items() if TRANSPORT in ifs and (ag is None or p == ag or p.startswith(ag + "/")
+                                                                      or ag.startswith(p + "/"))]
+
+    def _calls(self, objs, states):
+        found = [(p, ifs[CALL]) for p, ifs in objs.items() if CALL in ifs and ifs[CALL].get("State") in states]
+        found.sort(key=lambda c: states.index(c[1].get("State")))      # the first-listed state wins
+        return found
+
+    def available(self):
+        return any(AG in ifs for ifs in self._objects().values())
+
+    def address(self):
+        """The Bluetooth address of the (first) phone connected for calls, or None."""
+        for _p, ifs in sorted(self._objects().items()):
+            if AG in ifs and ifs[AG].get("Address"):
+                return ifs[AG]["Address"]
+        return None
+
+    def info(self):
+        """The phone's calls as the Phone Hub menu shows them: [{id, state, number, name, sound: "pc"|"phone"}]."""
+        objs = self._objects()
+        out = []
+        for path, props in self._calls(objs, RINGING + UP):
+            ag = self._owner(path, objs, AG) or path.rsplit("/", 1)[0]
+            out.append({"id": path, "state": props.get("State", ""), "number": props.get("LineIdentification", ""),
+                        "name": props.get("Name", ""),
+                        "sound": "pc" if (ag in self.here or self._audio_here(objs, ag)) else "phone"})
+        return out
+
+    # ---- acting
+    def _invoke(self, path, iface, method, args=None):
+        try:
+            self.bus.call_sync(SERVICE, path, iface, method, args, None, Gio.DBusCallFlags.NONE, 5000, None)
+            return True
+        except GLib.Error as e:
+            self.log(f"bluetooth call: {method} on {path.rsplit('/', 1)[-1]} failed: {e.message}")
+            return False
+
+    def _reject_sco(self, objs, ag, reject):
+        for t in self._transports(objs, ag):
+            if objs[t][TRANSPORT].get("RejectSCO") == reject:
+                continue
+            try:
+                self.bus.call_sync(SERVICE, t, PROPS, "Set",
+                                   GLib.Variant("(ssv)", (TRANSPORT, "RejectSCO", GLib.Variant("b", reject))),
+                                   None, Gio.DBusCallFlags.NONE, 3000, None)
+            except GLib.Error as e:
+                self.log(f"bluetooth call: RejectSCO={reject} failed: {e.message}")
+
+    def _audio_here(self, objs, ag):
+        return any(objs[t][TRANSPORT].get("State") in ("active", "pending") for t in self._transports(objs, ag))
+
+    def _take_audio(self, objs, ag):
+        """Accept the phone's call audio, and ask for it if the phone does not send it within a moment."""
+        self.here.add(ag)
+        self._reject_sco(objs, ag, False)
+
+        def ask():
+            cur = self._objects()
+            up = any(self._owner(p, cur, AG) == ag for p, _ in self._calls(cur, UP))
+            for t in self._transports(cur, ag):
+                if up and cur[t][TRANSPORT].get("State") == "idle":
+                    self._invoke(t, TRANSPORT, "Activate")
+            return False
+        GLib.timeout_add(1500, ask)
+
+    def act(self, action):
+        """A call banner button. True if it went to the phone over Bluetooth; False means there was no Bluetooth call
+        to act on (or it failed), and the caller should use the phone link instead."""
+        objs = self._objects()
+        if action == "answer":
+            calls = self._calls(objs, RINGING)
+            if not calls:
+                return False
+            path, props = calls[0]
+            ag = self._owner(path, objs, AG) or path.rsplit("/", 1)[0]
+            # Answer first, then accept the audio. MEASURED 2026-12-12: accepting it while the call still rang let the
+            # phone open its audio link for the ringtone, and the Answer sent during that failed ("Method call failed").
+            # The audio is wanted here even if Answer fails: the bridge then answers over the phone link instead.
+            self.here.add(ag)
+            if props.get("State") == "waiting":
+                ok = self._invoke(ag, AG, "HoldAndAnswer")   # a second call: keep the first one on hold
+            else:
+                ok = self._invoke(path, CALL, "Answer")
+            self._take_audio(self._objects(), ag)
+            return ok
+        if action == "decline":
+            calls = self._calls(objs, RINGING)
+            return bool(calls) and self._invoke(calls[0][0], CALL, "Hangup")
+        if action == "hangup":
+            calls = self._calls(objs, UP)
+            return bool(calls) and self._invoke(calls[0][0], CALL, "Hangup")
+        if action.startswith("dial:"):
+            number = action[5:]
+            ags = sorted(p for p, ifs in objs.items() if AG in ifs)
+            if not ags:
+                return False
+            self._take_audio(objs, ags[0])          # a call started here talks here
+            # The phone reports the new call a moment after Dial returns; until then _settle must not take the
+            # "no calls left" path (MEASURED in the fake: it gave the sound back to the phone before the call existed).
+            self.dialled[ags[0]] = time.monotonic()
+            if self._invoke(ags[0], AG, "Dial", GLib.Variant("(s)", (number,))):
+                GLib.timeout_add_seconds(DIAL_GRACE_S + 1, self._settle)
+                return True
+            self.dialled.pop(ags[0], None)
+            self.here.discard(ags[0])
+            self._reject_sco(objs, ags[0], True)
+            return False
+        if action.startswith("tones:"):
+            calls = self._calls(objs, UP)
+            if not calls:
+                return False
+            ag = self._owner(calls[0][0], objs, AG) or calls[0][0].rsplit("/", 1)[0]
+            return self._invoke(ag, AG, "SendTones", GLib.Variant("(s)", (action[6:],)))
+        if action == "talk-here":
+            calls = self._calls(objs, UP)
+            if not calls:
+                return False
+            ag = self._owner(calls[0][0], objs, AG) or calls[0][0].rsplit("/", 1)[0]
+            self._take_audio(objs, ag)
+            return True
+        return False
+
+    def sound_here(self):
+        """A call is up on a phone connected over Bluetooth and its sound is on this PC (or was taken here)."""
+        objs = self._objects()
+        for path, _props in self._calls(objs, UP):
+            ag = self._owner(path, objs, AG) or path.rsplit("/", 1)[0]
+            if ag in self.here or self._audio_here(objs, ag):
+                return True
+        return False
+
+    def can_talk_here(self):
+        """A call is up on a phone connected over Bluetooth, and its sound is not on this PC."""
+        objs = self._objects()
+        for path, _props in self._calls(objs, UP):
+            ag = self._owner(path, objs, AG) or path.rsplit("/", 1)[0]
+            if ag not in self.here and not self._audio_here(objs, ag):
+                return True
+        return False
+
+    # ---- keeping the default: the phone keeps its call audio unless this PC took the call
+    def _on_change(self, *_a):
+        GLib.idle_add(self._settle)
+
+    def _settle(self):
+        objs = self._objects()
+        for ag in [p for p, ifs in objs.items() if AG in ifs]:
+            busy = any(self._owner(p, objs, AG) == ag for p, _ in self._calls(objs, RINGING + UP))
+            if busy and self._audio_here(objs, ag) and any(self._owner(p, objs, AG) == ag for p, _ in self._calls(objs, UP)):
+                self.here.add(ag)       # the call's sound is on this PC, however it got here: keep accepting it
+            if busy:
+                self.dialled.pop(ag, None)
+            if busy and ag in self.here:
+                self._reject_sco(objs, ag, False)   # keep accepting it, e.g. if the phone re-opens the audio link
+                continue
+            if ag in self.dialled and time.monotonic() - self.dialled[ag] < DIAL_GRACE_S:
+                continue                            # dialled from here: its call has not shown up yet
+            self.dialled.pop(ag, None)
+            if not busy and ag in self.here:
+                self.here.discard(ag)
+                self.log("bluetooth call ended: the phone keeps its call audio again until a call is taken here")
+            self._reject_sco(objs, ag, True)
+        self.here &= {p for p, ifs in objs.items() if AG in ifs}   # a phone that went away
+        offered = (self.can_talk_here(), self.sound_here())
+        if offered != self.offered:
+            self.offered = offered
+            if self.on_talk_here_changed:
+                self.on_talk_here_changed()
+        if self.on_calls_changed:
+            self.on_calls_changed()
+        return False

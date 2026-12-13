@@ -459,3 +459,180 @@
     background-color: rgba(0, 0, 0, 0.55);
     border-radius: 999px;
 }
+
+/* calls: the call section under the status card, and the Call dialog (phoneCalls.js) */
+.gbos-call-wrap {
+    padding: 0 12px 2px 12px;
+    width: 344px;
+}
+
+.gbos-call {
+    padding: 8px 14px;
+    border-radius: 16px;
+    background-color: rgba(46, 194, 126, 0.16);
+    spacing: 8px;
+}
+
+.gbos-call-row {
+    spacing: 8px;
+}
+
+.gbos-call-top {
+    spacing: 10px;
+}
+
+.gbos-call-icon {
+    icon-size: 20px;
+    color: #2ec27e;
+}
+
+.gbos-call-name {
+    font-weight: bold;
+}
+
+.gbos-call-detail {
+    font-size: 0.8em;
+}
+
+.gbos-call-error {
+    font-size: 0.8em;
+    color: #ff7b63;
+}
+
+.gbos-call-btns {
+    spacing: 6px;
+}
+
+.gbos-call-btn {
+    padding: 6px 8px;
+    border-radius: 99px;
+    background-color: rgba(128, 128, 128, 0.22);
+    font-size: 0.85em;
+    font-weight: bold;
+}
+
+.gbos-call-btn:hover,
+.gbos-call-btn:focus {
+    background-color: rgba(128, 128, 128, 0.32);
+}
+
+.gbos-call-btn-box {
+    spacing: 4px;
+}
+
+.gbos-call-btn-green {
+    background-color: #26a269;
+    color: #ffffff;
+}
+
+.gbos-call-btn-green:hover,
+.gbos-call-btn-green:focus {
+    background-color: #2ec27e;
+}
+
+.gbos-call-btn-red {
+    background-color: #c01c28;
+    color: #ffffff;
+}
+
+.gbos-call-btn-red:hover,
+.gbos-call-btn-red:focus {
+    background-color: #e01b24;
+}
+
+.gbos-call-btn-on {
+    background-color: #e5a50a;
+    color: #1e1e1e;
+}
+
+.gbos-call-btn-on:hover,
+.gbos-call-btn-on:focus {
+    background-color: #f5c211;
+}
+
+.gbos-panel-call {
+    color: #2ec27e;
+}
+
+.gbos-panel-ringing {
+    color: #33d17a;
+}
+
+.gbos-call-dialog .gbos-call-entry {
+    padding: 8px 12px;
+    border-radius: 99px;
+    font-size: 1.1em;
+}
+
+.gbos-call-body {
+    spacing: 12px;
+    padding-top: 8px;
+}
+
+.gbos-call-results-scroll {
+    height: 236px;
+    min-width: 240px;
+}
+
+.gbos-call-results {
+    spacing: 2px;
+}
+
+.gbos-call-result {
+    padding: 6px 10px;
+    border-radius: 10px;
+}
+
+.gbos-call-result:hover,
+.gbos-call-result:focus {
+    background-color: rgba(128, 128, 128, 0.22);
+}
+
+.gbos-call-result-name {
+    font-weight: bold;
+}
+
+.gbos-call-result-number {
+    font-size: 0.85em;
+}
+
+.gbos-call-note {
+    padding: 6px 10px;
+    font-size: 0.9em;
+}
+
+.gbos-keypad {
+    spacing: 6px;
+}
+
+.gbos-keypad-row {
+    spacing: 6px;
+}
+
+.gbos-keypad-key {
+    width: 48px;
+    height: 44px;
+    border-radius: 99px;
+    background-color: rgba(128, 128, 128, 0.2);
+    font-size: 1.2em;
+    font-weight: bold;
+}
+
+.gbos-keypad-key:hover,
+.gbos-keypad-key:focus {
+    background-color: rgba(128, 128, 128, 0.32);
+}
+
+.gbos-keypad-back {
+    width: 156px;
+    height: 36px;
+}
+
+.gbos-call-entry-row {
+    spacing: 8px;
+}
+
+.gbos-call-mic {
+    padding: 8px 14px;
+    font-size: 0.95em;
+}

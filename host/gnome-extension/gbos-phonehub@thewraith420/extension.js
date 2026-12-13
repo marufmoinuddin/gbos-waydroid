@@ -16,6 +16,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {DeskWidgets} from './deskWidgets.js';
+import {CallSection, CallDialog} from './phoneCalls.js';
 
 const DEFAULT_BRIDGE_IP = '127.0.0.1';
 // The PIN prompt, offered to the phone-link scripts (the Continue launcher, notification clicks), which cannot show a
@@ -385,6 +386,7 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
             style_class: 'gbos-panel-dot gbos-dot-offline',
             y_align: Clutter.ActorAlign.CENTER,
         });
+        this._panelIcon = panelIcon;
         panelBox.add_child(panelIcon);
         panelBox.add_child(this._panelDot);
         this.add_child(panelBox);
@@ -502,6 +504,21 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
         });
         this._openBtn.connect('clicked', () => this._onOpenPhoneHome());
 
+        const callBtnBox = new St.BoxLayout({
+            style_class: 'gbos-open-btn-box',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        callBtnBox.add_child(new St.Icon({icon_name: 'call-start-symbolic', icon_size: 16}));
+        callBtnBox.add_child(new St.Label({text: 'Call', y_align: Clutter.ActorAlign.CENTER}));
+        this._callBtn = new St.Button({
+            style_class: 'gbos-open-btn-secondary',
+            can_focus: true,
+            x_expand: true,
+            child: callBtnBox,
+        });
+        this._callBtn.connect('clicked', () => this._openCallDialog('call'));
+
         const openRow = new St.BoxLayout({
             style_class: 'gbos-open-row',
             x_expand: true,
@@ -509,10 +526,29 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
         openRow.layout_manager.homogeneous = true;
         openRow.add_child(this._desktopBtn);
         openRow.add_child(this._openBtn);
+        openRow.add_child(this._callBtn);
         card.add_child(openRow);
 
         cardItem.add_child(card);
         this._menuSection.addMenuItem(cardItem);
+
+        // 1a) Calls: the phone's current calls with their buttons (gb-phone-bridge keeps gb-phone-call.json), so Hang up
+        // is always one click away even after the call's banner is gone; the top-bar icon shows a call in progress.
+        this._runDir = GLib.getenv('GB_RUN') || GLib.build_filenamev([GLib.get_user_runtime_dir(), 'gbos']);
+        this._bridgeSock = GLib.build_filenamev([this._runDir, 'gb-phone-bridge.sock']);
+        this._callDialog = null;
+        try {
+            this._callSection = new CallSection({
+                runDir: this._runDir,
+                sock: this._bridgeSock,
+                onState: state => this._showCallState(state),
+                openKeypad: () => this._openCallDialog('tones'),
+            });
+            this._menuSection.addMenuItem(this._callSection.item);
+        } catch (e) {
+            logError(e, 'gbos-phonehub: the call section is unavailable');
+            this._callSection = null;
+        }
 
         // 1b) Battery: the phone, then each Bluetooth device connected to it that reports a battery (watch, earbuds...),
         // one row each, so the panel grows and shrinks as devices connect and go; hidden while no battery is known.
@@ -937,6 +973,8 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
         const up = cssClass !== 'gbos-dot-offline' && cssClass !== 'gbos-dot-paused';
         for (const btn of [this._desktopBtn, this._openBtn])
             btn?.set_style_class_name(up ? 'gbos-open-btn' : 'gbos-open-btn-secondary');
+        // Call is blue while calls can be placed from here: the phone connected to this PC over Bluetooth
+        this._callBtn?.set_style_class_name(this._callSection?.bt ? 'gbos-open-btn' : 'gbos-open-btn-secondary');
     }
 
     _loadPhoneApps(force = false) {
@@ -1410,6 +1448,30 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
         const [, content] = this._menuSection.actor.get_preferred_height(this._menuSection.actor.width || -1);
         const over = content + chrome - maxMenu;
         return Math.max(Math.min(natural, GRID_MIN_PX), natural - Math.max(0, over));
+    }
+
+    // The Call dialog (contacts + keypad), or during a call the keypad that sends tones.
+    _openCallDialog(mode) {
+        this.menu.close();
+        this._callDialog?.close();
+        const dialog = new CallDialog({sock: this._bridgeSock, bt: this._callSection?.bt ?? false, mode});
+        dialog.connect('closed', () => {
+            if (this._callDialog === dialog)
+                this._callDialog = null;
+        });
+        this._callDialog = dialog;
+        dialog.open();
+    }
+
+    // the top-bar icon during a call: green while one is up, pulsing while one rings
+    _showCallState(state) {
+        if (this._destroyed || !this._panelIcon)
+            return;
+        this._panelIcon.icon_name = state ? 'call-start-symbolic' : 'phone-symbolic';
+        this._panelIcon.remove_style_class_name('gbos-panel-call');
+        this._panelIcon.remove_style_class_name('gbos-panel-ringing');
+        if (state)
+            this._panelIcon.add_style_class_name(state === 'ringing' ? 'gbos-panel-ringing' : 'gbos-panel-call');
     }
 
     _recordRecentPkg(pkg) {
@@ -2122,6 +2184,12 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
             this._pinDialog.close();
             this._pinDialog = null;
         }
+        if (this._callDialog) {
+            this._callDialog.close();
+            this._callDialog = null;
+        }
+        this._callSection?.destroy();
+        this._callSection = null;
         if (this._ringResetId) {
             GLib.Source.remove(this._ringResetId);
             this._ringResetId = 0;
