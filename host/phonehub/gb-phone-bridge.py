@@ -271,6 +271,7 @@ class Bridge:
         for nid in nids:
             self._close(nid)
         self._save_active_ids()
+        self._publish_calls()                        # call notifications are gone from the board with the rest
 
     def _poll_notif_toggle(self):
         enabled = not os.path.exists(NOTIF_SYNC_OFF)
@@ -300,11 +301,12 @@ class Bridge:
         ringing = bool(call) and call.get("type") == "incoming"
         quiet = self.quiet_replay and not cur and not ringing
         nid = self._notify(n, cur["id"] if cur else 0, quiet)
+        was_call = bool(cur and cur.get("call"))
         self.by_key[key] = {"id": nid, "sig": sig, "pkg": pkg, "call": bool(call)}
         self.by_id[nid] = key
         self._save_active_ids()
         log(f"notif: {pkg} (id={nid}){' (replay, no banner)' if quiet else ''}")
-        if call:
+        if call or was_call:                         # an update can stop being a call before it is removed
             self._publish_calls()
 
     def remove(self, key):
