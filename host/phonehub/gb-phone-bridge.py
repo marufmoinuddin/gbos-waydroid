@@ -751,7 +751,15 @@ class Bridge:
                         op = "dial:" + re.sub(r"[^0-9+*#]", "", str(m.get("number", "")))
                     elif op == "tones":
                         op = "tones:" + re.sub(r"[^0-9*#ABCD]", "", str(m.get("digits", "")))
-                    reply = _on_main(lambda: self.call_action(op, str(m.get("key", ""))))
+                    # Placing a call (and the Call dialog opening) connects the phone first if it is not. That waits
+                    # on the radio, so it runs on this client's own thread, not the main loop.
+                    error = self.calls.connect_phone() if op == "connect" or op.startswith("dial:") else ""
+                    if error:
+                        reply = {"ok": False, "error": error}
+                    elif op == "connect":
+                        reply = _on_main(lambda: self._publish_calls() or {"ok": True})
+                    else:
+                        reply = _on_main(lambda: self.call_action(op, str(m.get("key", ""))))
                 elif t == "contacts":
                     reply = self.contacts()
                 else:

@@ -20,6 +20,7 @@ const STATE_TEXT = {
     active: 'On call', held: 'On hold',
 };
 const MAX_RESULTS = 60;
+const CALL_SUBTITLE = 'Calls from your phone, with the sound on this PC';
 
 /* One JSON request on the bridge's control socket; done(reply object, or null if the bridge did not answer). */
 export function bridgeRequest(sock, obj, done) {
@@ -63,15 +64,48 @@ function _duration(ms) {
     return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
+// The pieces follow Material You, like the phone's own dialer: letter avatars, round controls, tall pills.
+const KEY_LETTERS = {2: 'ABC', 3: 'DEF', 4: 'GHI', 5: 'JKL', 6: 'MNO', 7: 'PQRS', 8: 'TUV', 9: 'WXYZ'};
+const AVATAR_COLORS = 6;       // .gbos-avatar-0 … -5 in the stylesheet
+
+// A round avatar: the name's first letter on a colour that stays with that name, or a person for a bare number.
+function _avatar(name, big = false) {
+    const first = [...(name ?? '').trim()][0] ?? '';
+    const letter = /\p{L}/u.test(first);
+    let hash = 0;
+    for (const ch of name ?? '')
+        hash = (hash * 31 + ch.codePointAt(0)) % 9973;
+    return new St.Bin({
+        style_class: `gbos-avatar ${big ? 'gbos-avatar-big' : ''} gbos-avatar-${letter ? hash % AVATAR_COLORS : 0}`,
+        y_align: Clutter.ActorAlign.CENTER, x_align: Clutter.ActorAlign.CENTER,
+        child: letter
+            ? new St.Label({text: first.toUpperCase(), x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER})
+            : new St.Icon({icon_name: 'avatar-default-symbolic', icon_size: big ? 30 : 18}),
+    });
+}
+
+// A wide pill: icon and word (Answer, Decline, Hang up, Call).
 function _pill(label, icon, kind, onClick) {
     const box = new St.BoxLayout({style_class: 'gbos-call-btn-box', x_align: Clutter.ActorAlign.CENTER});
-    if (icon)
-        box.add_child(new St.Icon({icon_name: icon, icon_size: 14}));
+    box.add_child(new St.Icon({icon_name: icon, icon_size: 18}));
     box.add_child(new St.Label({text: label, y_align: Clutter.ActorAlign.CENTER}));
-    const btn = new St.Button({style_class: `gbos-call-btn ${kind ? `gbos-call-btn-${kind}` : ''}`, child: box,
-        can_focus: true, x_expand: true});
+    const btn = new St.Button({style_class: `gbos-call-btn gbos-call-btn-${kind}`, child: box,
+        can_focus: true, x_expand: true, accessible_name: label});
     btn.connect('clicked', onClick);
     return btn;
+}
+
+// A round control with its word underneath (Mute, Keypad, Talk here); on: filled in, like the phone's toggles.
+function _round(label, icon, on, onClick) {
+    const col = new St.BoxLayout({style_class: 'gbos-call-control', ...VERTICAL});
+    const btn = new St.Button({style_class: `gbos-call-round ${on ? 'gbos-call-round-on' : ''}`,
+        child: new St.Icon({icon_name: icon, icon_size: 22}), can_focus: true,
+        x_align: Clutter.ActorAlign.CENTER, accessible_name: label});
+    btn.connect('clicked', onClick);
+    col.add_child(btn);
+    col.add_child(new St.Label({text: label, style_class: 'gbos-call-caption', x_align: Clutter.ActorAlign.CENTER}));
+    return col;
 }
 
 /*
@@ -99,7 +133,11 @@ export class CallSection {
         this._monitorId = this._monitor.connect('changed', () => this._reloadSoon());
         this._reloadId = 0;
         this._tickId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-            this._tick();
+            // the watch above is not relied on alone: a missed change would hide an incoming call
+            if (this._read() !== this._text)
+                this._reload();
+            else
+                this._tick();
             return GLib.SOURCE_CONTINUE;
         });
         this._durations = [];
@@ -120,14 +158,23 @@ export class CallSection {
         });
     }
 
-    _reload() {
-        let board = {bt: false, calls: [], muted: false};
+    _read() {
         try {
             const [ok, bytes] = this._file.load_contents(null);
-            if (ok)
-                board = JSON.parse(new TextDecoder().decode(bytes));
+            return ok ? new TextDecoder().decode(bytes) : '';
         } catch (_e) {
-            // no file yet (no bridge, or it never saw a call): no calls
+            return '';       // no file yet (no bridge, or it never saw a call): no calls
+        }
+    }
+
+    _reload() {
+        let board = {bt: false, calls: [], muted: false};
+        this._text = this._read();
+        try {
+            if (this._text)
+                board = JSON.parse(this._text);
+        } catch (_e) {
+            // not readable as calls: show none
         }
         this.board = board;
         const calls = board.calls ?? [];
@@ -151,15 +198,18 @@ export class CallSection {
         this.item.visible = calls.length > 0;
         for (const c of calls) {
             const row = new St.BoxLayout({style_class: 'gbos-call-row', x_expand: true, ...VERTICAL});
-            const top = new St.BoxLayout({style_class: 'gbos-call-top', x_expand: true});
-            top.add_child(new St.Icon({icon_name: 'call-start-symbolic', style_class: 'gbos-call-icon'}));
-            const who = new St.BoxLayout({x_expand: true, ...VERTICAL});
             const name = c.name || c.number || 'Unknown caller';
-            who.add_child(new St.Label({text: name, style_class: 'gbos-call-name'}));
-            const detail = new St.Label({style_class: 'gbos-call-detail', opacity: 210});
+            const avatar = _avatar(c.name, true);
+            avatar.x_expand = false;
+            const centred = new St.BoxLayout({x_align: Clutter.ActorAlign.CENTER});
+            centred.add_child(avatar);
+            row.add_child(centred);
+            const who = new St.BoxLayout({style_class: 'gbos-call-who', x_expand: true, ...VERTICAL});
+            who.add_child(new St.Label({text: name, style_class: 'gbos-call-name',
+                x_align: Clutter.ActorAlign.CENTER}));
+            const detail = new St.Label({style_class: 'gbos-call-detail', x_align: Clutter.ActorAlign.CENTER});
             who.add_child(detail);
-            top.add_child(who);
-            row.add_child(top);
+            row.add_child(who);
             this._durations.push({c, detail});
 
             const err = this._errors.get(c.id);
@@ -169,24 +219,28 @@ export class CallSection {
                 row.add_child(e);
             }
 
-            const btns = new St.BoxLayout({style_class: 'gbos-call-btns', x_expand: true});
-            btns.layout_manager.homogeneous = true;
             const can = c.can ?? [];
             const act = op => () => this._act(op, c);
-            if (can.includes('answer'))
-                btns.add_child(_pill('Answer', 'call-start-symbolic', 'green', act('answer')));
-            if (can.includes('decline'))
-                btns.add_child(_pill('Decline', 'call-stop-symbolic', 'red', act('decline')));
-            if (can.includes('talk-here'))
-                btns.add_child(_pill('Talk here', 'audio-speakers-symbolic', '', act('talk-here')));
+            const controls = new St.BoxLayout({style_class: 'gbos-call-controls', x_align: Clutter.ActorAlign.CENTER});
             if (can.includes('mute')) {
                 const muted = !!this.board.muted;
-                btns.add_child(_pill(muted ? 'Unmute' : 'Mute',
+                controls.add_child(_round(muted ? 'Unmute' : 'Mute',
                     muted ? 'microphone-sensitivity-muted-symbolic' : 'audio-input-microphone-symbolic',
-                    muted ? 'on' : '', act(muted ? 'unmute' : 'mute')));
+                    muted, act(muted ? 'unmute' : 'mute')));
             }
             if (can.includes('keypad'))
-                btns.add_child(_pill('Keypad', 'input-dialpad-symbolic', '', () => this._openKeypad?.()));
+                controls.add_child(_round('Keypad', 'input-dialpad-symbolic', false, () => this._openKeypad?.()));
+            if (can.includes('talk-here'))
+                controls.add_child(_round('Talk here', 'audio-speakers-symbolic', false, act('talk-here')));
+            if (controls.get_n_children())
+                row.add_child(controls);
+
+            const btns = new St.BoxLayout({style_class: 'gbos-call-btns', x_expand: true});
+            btns.layout_manager.homogeneous = true;
+            if (can.includes('decline'))
+                btns.add_child(_pill('Decline', 'call-stop-symbolic', 'red', act('decline')));
+            if (can.includes('answer'))
+                btns.add_child(_pill('Answer', 'call-start-symbolic', 'green', act('answer')));
             if (can.includes('hangup'))
                 btns.add_child(_pill('Hang up', 'call-stop-symbolic', 'red', act('hangup')));
             if (btns.get_n_children())
@@ -253,41 +307,62 @@ function _looksLikeNumber(s) {
 export const CallDialog = GObject.registerClass(
 class CallDialog extends ModalDialog.ModalDialog {
     _init({sock, bt, mode = 'call'}) {
-        super._init({styleClass: 'prompt-dialog gbos-call-dialog'});
+        super._init({styleClass: 'gbos-call-dialog'});
         this._sock = sock;
         this._mode = mode;
         this._contacts = [];
         this._busy = false;
-
-        const content = new Dialog.MessageDialogContent({
-            title: mode === 'tones' ? 'Keypad' : 'Call',
-            description: mode === 'tones'
-                ? 'Each key goes to the call as a tone.'
-                : bt ? 'From your phone • the call’s sound plays on this PC'
-                    : 'Connect your phone to this PC over Bluetooth to call from here.',
+        this.buttonLayout.hide();              // the dialog has its own Close and Call, as the dialer does
+        this.dialogLayout.connect('key-press-event', (_a, event) => {
+            if (event.get_key_symbol() !== Clutter.KEY_Escape)
+                return Clutter.EVENT_PROPAGATE;
+            this.close();
+            return Clutter.EVENT_STOP;
         });
+
+        const content = new St.BoxLayout({style_class: 'gbos-dialer', ...VERTICAL});
         this.contentLayout.add_child(content);
 
-        this._entry = new St.Entry({
-            style_class: 'gbos-call-entry', can_focus: true, x_expand: true,
-            hint_text: mode === 'tones' ? '' : 'Name or number',
-        });
-        this._sent = 0;            // tones mode: how much of the entry has gone to the call already
-        this._entry.clutter_text.connect('text-changed', () => (mode === 'tones' ? this._sendTones() : this._filter()));
-        this._entry.clutter_text.connect('activate', () => this._call());
+        const header = new St.BoxLayout({style_class: 'gbos-dialer-header', x_expand: true});
+        const titles = new St.BoxLayout({x_expand: true, ...VERTICAL});
+        titles.add_child(new St.Label({text: mode === 'tones' ? 'Keypad' : 'Phone', style_class: 'gbos-dialer-title'}));
+        this._sub = new St.Label({style_class: 'gbos-dialer-sub', text: mode === 'tones'
+            ? 'Each key goes to the call as a tone.'
+            : bt ? CALL_SUBTITLE : 'Connecting to your phone over Bluetooth…'});
+        this._sub.clutter_text.line_wrap = true;
+        titles.add_child(this._sub);
+        header.add_child(titles);
         // The mic, as GNOME's own mic mute has it: shown before a call too, since a call placed here uses it.
-        this._micBtn = new St.Button({style_class: 'gbos-call-btn gbos-call-mic', can_focus: true});
+        this._micBtn = new St.Button({style_class: 'gbos-call-chip', can_focus: true,
+            y_align: Clutter.ActorAlign.CENTER});
         this._micBtn.connect('clicked', () => this._toggleMic());
-        const entryRow = new St.BoxLayout({style_class: 'gbos-call-entry-row', x_expand: true});
-        entryRow.add_child(this._entry);
-        entryRow.add_child(this._micBtn);
-        content.add_child(entryRow);
+        header.add_child(this._micBtn);
+        const close = new St.Button({style_class: 'gbos-dialer-close', can_focus: true, accessible_name: 'Close',
+            child: new St.Icon({icon_name: 'window-close-symbolic', icon_size: 16}),
+            y_align: Clutter.ActorAlign.CENTER});
+        close.connect('clicked', () => this.close());
+        header.add_child(close);
+        content.add_child(header);
         this._showMic(null);
         this._micRequest('mic');
 
+        this._entry = new St.Entry({
+            style_class: 'gbos-call-entry', can_focus: true, x_expand: true,
+            hint_text: mode === 'tones' ? '' : 'Search contacts or type a number',
+        });
+        if (mode === 'call')
+            this._entry.set_primary_icon(new St.Icon({icon_name: 'system-search-symbolic', icon_size: 16}));
+        this._sent = 0;            // tones mode: how much of the entry has gone to the call already
+        this._entry.clutter_text.connect('text-changed', () => (mode === 'tones' ? this._sendTones() : this._filter()));
+        this._entry.clutter_text.connect('activate', () => this._call());
+
         const body = new St.BoxLayout({style_class: 'gbos-call-body', x_expand: true,
             x_align: mode === 'tones' ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL});
+        const pad = new St.BoxLayout({style_class: 'gbos-dialpad', ...VERTICAL});
+        pad.add_child(this._keypad());
         if (mode === 'call') {
+            const left = new St.BoxLayout({style_class: 'gbos-call-left', x_expand: true, ...VERTICAL});
+            left.add_child(this._entry);
             this._results = new St.BoxLayout({style_class: 'gbos-call-results', x_expand: true, ...VERTICAL});
             const scroll = new St.ScrollView({
                 style_class: 'gbos-call-results-scroll', x_expand: true,
@@ -297,26 +372,49 @@ class CallDialog extends ModalDialog.ModalDialog {
                 scroll.set_child(this._results);
             else
                 scroll.add_child(this._results);
-            body.add_child(scroll);
+            left.add_child(scroll);
             this._note = new St.Label({style_class: 'gbos-call-note', text: 'Loading contacts…'});
             this._note.clutter_text.line_wrap = true;
             this._results.add_child(this._note);
+            body.add_child(left);
+
+            const actions = new St.BoxLayout({style_class: 'gbos-dialpad-actions', x_expand: true});
+            actions.add_child(_pill('Call', 'call-start-symbolic', 'green', () => this._call()));
+            const back = new St.Button({style_class: 'gbos-dialpad-back', can_focus: true,
+                accessible_name: 'Delete', child: new St.Icon({icon_name: 'edit-clear-symbolic', icon_size: 18})});
+            back.connect('clicked', () => {
+                this._entry.text = this._entry.text.slice(0, -1);
+            });
+            actions.add_child(back);
+            pad.add_child(actions);
+        } else {
+            content.add_child(this._entry);
         }
-        body.add_child(this._keypad());
+        body.add_child(pad);
         content.add_child(body);
 
-        this._status = new St.Label({style_class: 'prompt-dialog-error-label', text: ''});
+        this._status = new St.Label({style_class: 'gbos-dialer-status', text: ''});
         this._status.clutter_text.line_wrap = true;
         content.add_child(this._status);
 
-        this._buttons = mode === 'tones'
-            ? [{label: 'Close', action: () => this.close(), key: Clutter.KEY_Escape, default: true}]
-            : [{label: 'Cancel', action: () => this.close(), key: Clutter.KEY_Escape},
-                {label: 'Call', action: () => this._call(), default: true}];
-        this.setButtons(this._buttons);
         this.setInitialKeyFocus(this._entry);
-        if (mode === 'call')
+        this._gone = false;
+        this.connect('destroy', () => (this._gone = true));
+        if (mode === 'call') {
+            if (bt)
+                this._loadContacts();
+            else
+                this._connectPhone();         // the contacts come over the same Bluetooth link
+        }
+    }
+
+    _connectPhone() {
+        bridgeRequest(this._sock, {t: 'callui', op: 'connect'}, reply => {
+            if (this._gone)
+                return;
+            this._sub.text = reply?.ok ? CALL_SUBTITLE : (reply?.error ?? 'The phone bridge did not answer.');
             this._loadContacts();
+        });
     }
 
     _keypad() {
@@ -324,19 +422,17 @@ class CallDialog extends ModalDialog.ModalDialog {
         for (const keys of [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['*', '0', '#']]) {
             const row = new St.BoxLayout({style_class: 'gbos-keypad-row'});
             for (const k of keys) {
-                const b = new St.Button({label: k, style_class: 'gbos-keypad-key', can_focus: true});
+                const face = new St.BoxLayout({y_align: Clutter.ActorAlign.CENTER, ...VERTICAL});
+                face.add_child(new St.Label({text: k, style_class: 'gbos-keypad-digit',
+                    x_align: Clutter.ActorAlign.CENTER}));
+                face.add_child(new St.Label({text: KEY_LETTERS[k] ?? ' ', style_class: 'gbos-keypad-letters',
+                    x_align: Clutter.ActorAlign.CENTER}));
+                const b = new St.Button({child: face, style_class: 'gbos-keypad-key', can_focus: true,
+                    accessible_name: k});
                 b.connect('clicked', () => this._press(k));
                 row.add_child(b);
             }
             grid.add_child(row);
-        }
-        if (this._mode === 'call') {
-            const back = new St.Button({style_class: 'gbos-keypad-key gbos-keypad-back', can_focus: true,
-                child: new St.Icon({icon_name: 'edit-clear-symbolic', icon_size: 16}), x_expand: true});
-            back.connect('clicked', () => {
-                this._entry.text = this._entry.text.slice(0, -1);
-            });
-            grid.add_child(back);
         }
         return grid;
     }
@@ -347,15 +443,15 @@ class CallDialog extends ModalDialog.ModalDialog {
         const box = new St.BoxLayout({style_class: 'gbos-call-btn-box', x_align: Clutter.ActorAlign.CENTER});
         box.add_child(new St.Icon({
             icon_name: muted ? 'microphone-sensitivity-muted-symbolic' : 'audio-input-microphone-symbolic',
-            icon_size: 14,
+            icon_size: 16,
         }));
         box.add_child(new St.Label({text: muted === null ? 'Mic' : muted ? 'Muted' : 'Mic on',
             y_align: Clutter.ActorAlign.CENTER}));
         this._micBtn.set_child(box);
         if (muted)
-            this._micBtn.add_style_class_name('gbos-call-btn-on');
+            this._micBtn.add_style_class_name('gbos-call-chip-on');
         else
-            this._micBtn.remove_style_class_name('gbos-call-btn-on');
+            this._micBtn.remove_style_class_name('gbos-call-chip-on');
     }
 
     _micRequest(op) {
@@ -419,10 +515,13 @@ class CallDialog extends ModalDialog.ModalDialog {
         const rows = this._matches();
         this._top = rows[0] ?? null;
         for (const r of rows.slice(0, MAX_RESULTS)) {
-            const box = new St.BoxLayout({style_class: 'gbos-call-result-box', x_expand: true, ...VERTICAL});
-            box.add_child(new St.Label({text: r.name, style_class: 'gbos-call-result-name'}));
+            const box = new St.BoxLayout({style_class: 'gbos-call-result-box', x_expand: true});
+            box.add_child(_avatar(r.name));
+            const text = new St.BoxLayout({x_expand: true, y_align: Clutter.ActorAlign.CENTER, ...VERTICAL});
+            text.add_child(new St.Label({text: r.name, style_class: 'gbos-call-result-name'}));
             if (r.number !== r.name)          // a contact saved as just a number shows it once
-                box.add_child(new St.Label({text: r.number, style_class: 'gbos-call-result-number', opacity: 200}));
+                text.add_child(new St.Label({text: r.number, style_class: 'gbos-call-result-number'}));
+            box.add_child(text);
             const b = new St.Button({style_class: 'gbos-call-result', child: box, x_expand: true, can_focus: true});
             b.connect('clicked', () => this._dial(r.number, r.name));
             this._results.add_child(b);

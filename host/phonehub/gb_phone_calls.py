@@ -13,6 +13,7 @@ up on the phone moves it to this PC. When the phone has no calls left, refusing 
 Needs PipeWire with native HFP and its Telephony service (PipeWire 1.4 / WirePlumber 0.5 or later); without it every
 method returns False and the bridge uses the phone link as before.
 """
+import threading
 import time
 
 from gi.repository import Gio, GLib
@@ -24,6 +25,11 @@ PROPS = "org.freedesktop.DBus.Properties"
 AG = "org.pipewire.Telephony.AudioGateway1"
 TRANSPORT = "org.pipewire.Telephony.AudioGatewayTransport1"
 CALL = "org.pipewire.Telephony.Call1"
+
+BLUEZ = "org.bluez"
+DEVICE = "org.bluez.Device1"
+ADAPTER = "org.bluez.Adapter1"
+HFP_AG_UUID = "0000111f-0000-1000-8000-00805f9b34fb"     # a phone's side of hands-free
 
 DIAL_GRACE_S = 10     # a number just dialled from here: how long its call may take to show up before we give up on it
 RINGING = ("incoming", "waiting")
@@ -41,6 +47,7 @@ class HfpCalls:
         self.offered = (False, False)    # (Talk here offered, the call's sound is here) when last drawn
         self.on_calls_changed = on_calls_changed     # any change at all (the Phone Hub menu's call section)
         self.dialled = {}          # audio gateway -> when a number was dialled there from this PC (monotonic)
+        self._connecting = threading.Lock()
         for sig, iface in (("InterfacesAdded", OM), ("InterfacesRemoved", OM), ("PropertiesChanged", PROPS)):
             bus.signal_subscribe(SERVICE, iface, sig, None, None, Gio.DBusSignalFlags.NONE, self._on_change)
         GLib.idle_add(self._settle)
@@ -90,6 +97,55 @@ class HfpCalls:
             if AG in ifs and ifs[AG].get("Address"):
                 return ifs[AG]["Address"]
         return None
+
+    # ---- connecting (blocks for seconds: never call it on the main loop)
+    def connect_phone(self):
+        """Connect a paired phone for calls if none is. Returns "" once calls work, else what to tell the person.
+        Only the hands-free profile is asked for: connecting everything would bring the phone's music here too."""
+        with self._connecting:
+            if self.available():
+                return ""
+            try:
+                return self._connect()
+            except GLib.Error as e:
+                self.log(f"bluetooth: could not look for the phone: {e.message}")
+                return "Bluetooth is not available on this PC."
+
+    def _connect(self):
+        system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+        def call(path, iface, method, args, seconds):
+            return system.call_sync(BLUEZ, path, iface, method, args, None, Gio.DBusCallFlags.NONE, seconds * 1000, None)
+
+        objs = call("/", OM, "GetManagedObjects", None, 5).unpack()[0]
+        phones = [(p, ifs[DEVICE]) for p, ifs in objs.items() if DEVICE in ifs and ifs[DEVICE].get("Paired")
+                  and HFP_AG_UUID in ifs[DEVICE].get("UUIDs", [])]
+        if not phones:
+            return "Pair your phone with this PC in Settings → Bluetooth first."
+        phones.sort(key=lambda d: (not d[1].get("Connected"), d[1].get("Icon") != "phone", d[0]))
+        for adapter in {d["Adapter"] for _p, d in phones}:
+            if not objs.get(adapter, {}).get(ADAPTER, {}).get("Powered"):
+                try:
+                    call(adapter, PROPS, "Set", GLib.Variant("(ssv)", (ADAPTER, "Powered", GLib.Variant("b", True))), 10)
+                    self.log("bluetooth: switched on for a call")
+                    time.sleep(1)
+                except GLib.Error as e:
+                    self.log(f"bluetooth: could not be switched on: {e.message}")
+                    return "Bluetooth is off on this PC."
+        for path, _dev in phones:
+            try:
+                call(path, DEVICE, "ConnectProfile", GLib.Variant("(s)", (HFP_AG_UUID,)), 30)
+            except GLib.Error as e:
+                if not any(k in e.message for k in ("AlreadyConnected", "InProgress", "Already Connected")):
+                    self.log(f"bluetooth: the phone did not connect: {e.message}")
+                    continue
+            for _ in range(32):            # the call service shows the phone a moment after the link is up
+                if self.available():
+                    self.log("bluetooth: phone connected for calls")
+                    return ""
+                time.sleep(0.25)
+            return "The phone connected, but not for calls. Allow Phone calls for this PC in its Bluetooth settings."
+        return "Your phone did not answer. Check that its Bluetooth is on and it is nearby."
 
     def info(self):
         """The phone's calls as the Phone Hub menu shows them: [{id, state, number, name, sound: "pc"|"phone"}]."""

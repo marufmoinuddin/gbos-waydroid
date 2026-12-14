@@ -467,87 +467,152 @@
 }
 
 .gbos-call {
-    padding: 8px 14px;
-    border-radius: 16px;
-    background-color: rgba(46, 194, 126, 0.16);
-    spacing: 8px;
+    padding: 18px 16px 16px 16px;
+    border-radius: 28px;
+    spacing: 16px;
+    background-color: #1d2333;
+    background-color: st-mix(-st-accent-color, #17181c, 14%);
+    color: #e3e2e9;
 }
 
 .gbos-call-row {
-    spacing: 8px;
+    spacing: 12px;
 }
 
-.gbos-call-top {
-    spacing: 10px;
-}
-
-.gbos-call-icon {
-    icon-size: 20px;
-    color: #2ec27e;
+.gbos-call-who {
+    spacing: 2px;
 }
 
 .gbos-call-name {
-    font-weight: bold;
+    font-size: 1.35em;
 }
 
 .gbos-call-detail {
-    font-size: 0.8em;
+    font-size: 0.85em;
+    color: #c4c6d0;
 }
 
 .gbos-call-error {
+    font-size: 0.85em;
+    color: #ffb4ab;
+    text-align: center;
+}
+
+.gbos-call-controls {
+    spacing: 18px;
+}
+
+.gbos-call-control {
+    spacing: 5px;
+    width: 76px;
+}
+
+.gbos-call-round {
+    width: 56px;
+    height: 56px;
+    border-radius: 28px;
+    background-color: #333a4d;
+    background-color: st-mix(-st-accent-color, #33343a, 24%);
+    color: #e3e2e9;
+}
+
+.gbos-call-round:hover,
+.gbos-call-round:focus {
+    background-color: #414a62;
+    background-color: st-mix(-st-accent-color, #3f4048, 32%);
+}
+
+.gbos-call-round-on,
+.gbos-call-round-on:hover,
+.gbos-call-round-on:focus {
+    border-radius: 18px;
+    background-color: #aac7ff;
+    background-color: st-mix(-st-accent-color, #ffffff, 45%);
+    color: #102040;
+}
+
+.gbos-call-caption {
     font-size: 0.8em;
-    color: #ff7b63;
+    color: #c4c6d0;
 }
 
 .gbos-call-btns {
-    spacing: 6px;
+    spacing: 10px;
 }
 
 .gbos-call-btn {
-    padding: 6px 8px;
-    border-radius: 99px;
-    background-color: rgba(128, 128, 128, 0.22);
-    font-size: 0.85em;
+    height: 48px;
+    padding: 0 16px;
+    border-radius: 24px;
     font-weight: bold;
 }
 
-.gbos-call-btn:hover,
-.gbos-call-btn:focus {
-    background-color: rgba(128, 128, 128, 0.32);
-}
-
 .gbos-call-btn-box {
-    spacing: 4px;
+    spacing: 8px;
 }
 
 .gbos-call-btn-green {
-    background-color: #26a269;
-    color: #ffffff;
+    background-color: #6dd58c;
+    color: #00391b;
 }
 
 .gbos-call-btn-green:hover,
 .gbos-call-btn-green:focus {
-    background-color: #2ec27e;
+    background-color: #89e8a4;
 }
 
 .gbos-call-btn-red {
-    background-color: #c01c28;
+    background-color: #dc362e;
     color: #ffffff;
 }
 
 .gbos-call-btn-red:hover,
 .gbos-call-btn-red:focus {
-    background-color: #e01b24;
+    background-color: #ea4e45;
 }
 
-.gbos-call-btn-on {
-    background-color: #e5a50a;
-    color: #1e1e1e;
+.gbos-avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 19px;
+    font-size: 1.15em;
 }
 
-.gbos-call-btn-on:hover,
-.gbos-call-btn-on:focus {
-    background-color: #f5c211;
+.gbos-avatar-big {
+    width: 64px;
+    height: 64px;
+    border-radius: 32px;
+    font-size: 2em;
+}
+
+.gbos-avatar-0 {
+    background-color: #284777;
+    color: #d6e3ff;
+}
+
+.gbos-avatar-1 {
+    background-color: #1f5135;
+    color: #bdefcd;
+}
+
+.gbos-avatar-2 {
+    background-color: #633f00;
+    color: #ffddb3;
+}
+
+.gbos-avatar-3 {
+    background-color: #5b3d72;
+    color: #f2daff;
+}
+
+.gbos-avatar-4 {
+    background-color: #73332f;
+    color: #ffdad6;
+}
+
+.gbos-avatar-5 {
+    background-color: #004f54;
+    color: #a6eef4;
 }
 
 .gbos-panel-call {
@@ -558,20 +623,86 @@
     color: #33d17a;
 }
 
+.modal-dialog.gbos-call-dialog {
+    border-radius: 28px;
+    background-color: #1a1b20;
+    color: #e3e2e9;
+    border: none;
+}
+
+.gbos-dialer {
+    spacing: 14px;
+}
+
+.gbos-dialer-header {
+    spacing: 10px;
+}
+
+.gbos-dialer-title {
+    font-size: 1.6em;
+}
+
+.gbos-dialer-sub {
+    font-size: 0.85em;
+    color: #c4c6d0;
+}
+
+.gbos-call-chip {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 10px;
+    font-size: 0.9em;
+    border: 1px solid #8e9099;
+    color: #e3e2e9;
+}
+
+.gbos-call-chip:hover,
+.gbos-call-chip:focus {
+    background-color: rgba(227, 226, 233, 0.10);
+}
+
+.gbos-call-chip-on,
+.gbos-call-chip-on:hover,
+.gbos-call-chip-on:focus {
+    border-color: transparent;
+    background-color: #ffb95c;
+    color: #2a1800;
+}
+
+.gbos-dialer-close {
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+}
+
+.gbos-dialer-close:hover,
+.gbos-dialer-close:focus {
+    background-color: rgba(227, 226, 233, 0.12);
+}
+
 .gbos-call-dialog .gbos-call-entry {
-    padding: 8px 12px;
-    border-radius: 99px;
-    font-size: 1.1em;
+    height: 48px;
+    padding: 0 18px;
+    border-radius: 24px;
+    border: none;
+    box-shadow: none;
+    background-color: #292a30;
+    color: #e3e2e9;
+    font-size: 1.05em;
+    spacing: 10px;
 }
 
 .gbos-call-body {
-    spacing: 12px;
-    padding-top: 8px;
+    spacing: 20px;
+}
+
+.gbos-call-left {
+    spacing: 8px;
+    min-width: 290px;
 }
 
 .gbos-call-results-scroll {
-    height: 236px;
-    min-width: 240px;
+    height: 250px;
 }
 
 .gbos-call-results {
@@ -579,60 +710,87 @@
 }
 
 .gbos-call-result {
-    padding: 6px 10px;
-    border-radius: 10px;
+    padding: 7px 10px;
+    border-radius: 18px;
 }
 
 .gbos-call-result:hover,
 .gbos-call-result:focus {
-    background-color: rgba(128, 128, 128, 0.22);
+    background-color: rgba(227, 226, 233, 0.10);
 }
 
-.gbos-call-result-name {
-    font-weight: bold;
+.gbos-call-result-box {
+    spacing: 12px;
 }
 
 .gbos-call-result-number {
     font-size: 0.85em;
+    color: #c4c6d0;
 }
 
 .gbos-call-note {
     padding: 6px 10px;
     font-size: 0.9em;
+    color: #c4c6d0;
+}
+
+.gbos-dialpad {
+    spacing: 10px;
 }
 
 .gbos-keypad {
-    spacing: 6px;
+    spacing: 8px;
 }
 
 .gbos-keypad-row {
-    spacing: 6px;
+    spacing: 8px;
 }
 
 .gbos-keypad-key {
-    width: 48px;
-    height: 44px;
-    border-radius: 99px;
-    background-color: rgba(128, 128, 128, 0.2);
-    font-size: 1.2em;
-    font-weight: bold;
+    width: 74px;
+    height: 52px;
+    border-radius: 26px;
+    background-color: #292a30;
 }
 
 .gbos-keypad-key:hover,
 .gbos-keypad-key:focus {
-    background-color: rgba(128, 128, 128, 0.32);
+    background-color: #383a42;
 }
 
-.gbos-keypad-back {
-    width: 156px;
-    height: 36px;
+.gbos-keypad-key:active {
+    border-radius: 14px;
+    background-color: #414a62;
+    background-color: st-mix(-st-accent-color, #3f4048, 40%);
 }
 
-.gbos-call-entry-row {
+.gbos-keypad-digit {
+    font-size: 1.45em;
+}
+
+.gbos-keypad-letters {
+    font-size: 0.65em;
+    color: #c4c6d0;
+}
+
+.gbos-dialpad-actions {
     spacing: 8px;
 }
 
-.gbos-call-mic {
-    padding: 8px 14px;
-    font-size: 0.95em;
+.gbos-dialpad-back {
+    width: 56px;
+    height: 48px;
+    border-radius: 24px;
 }
+
+.gbos-dialpad-back:hover,
+.gbos-dialpad-back:focus {
+    background-color: rgba(227, 226, 233, 0.12);
+}
+
+.gbos-dialer-status {
+    font-size: 0.9em;
+    color: #ffb4ab;
+    text-align: center;
+}
+
