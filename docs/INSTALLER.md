@@ -164,7 +164,8 @@ to see the link and reconnect it in one click.
 From then on the phone's notifications also show up as desktop notifications on the PC (the `gb-phone-bridge` user
 service; GBOS Cast connects to it by itself). Every app's notifications are mirrored unless its package name is listed,
 one per line, in `~/.config/gbos/notification-blocklist`, and the **Notifications** switch in the top-bar menu hides
-them on this PC. Calls show a banner with **Answer** and **Decline**.
+them on this PC. Calls show a banner with **Answer** and **Decline**. To talk on the PC and use
+the dialer, also pair the phone with the PC in its Bluetooth settings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screenshots/11-phone-dark.png">

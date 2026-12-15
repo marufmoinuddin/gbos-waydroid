@@ -56,8 +56,8 @@ GBOS is two things that work together:
   `~/.config/gbos/notification-blocklist`; the **Notifications** switch in the menu hides them all on this PC without
   clearing them on the phone.
 * **Calls.** An incoming call shows a banner with **Answer** and **Decline** that stays up until you choose; once you're
-  talking it offers **Hang up**. The phone presses its own buttons, so the voice stays on the phone or your earbuds.
-  New in this release: see [Not finished](#not-finished).
+  talking it offers **Hang up**. With the phone also connected over Bluetooth you can talk on the PC, call your contacts
+  from a dialer in the top-bar menu and move a call over with **Talk here**. A call answered on the phone stays there.
 * **Files.** The phone appears in the GNOME Files sidebar while it's reachable. Browse it, copy both ways, rename and
   delete, over an encrypted connection.
 * **Phone widgets on the desktop.** Choose any of your phone's home-screen widgets with **Add widget** in the top-bar
@@ -67,7 +67,7 @@ GBOS is two things that work together:
   right-click menu: like on the phone's home screen, a bigger widget can show more. **Zoom in** and **Zoom out** only
   make the picture bigger or smaller. A click that opens an app opens it in a phone window, and a widget that asks for
   settings when you add it shows them in one. Each PC has its own widgets. While the phone is away, they keep their
-  last picture, faded and marked "Phone not linked". Widgets don't count toward the four phone windows. Not in a release yet: it is on `main` after v0.6.0-pre.
+  last picture, faded and marked "Phone not linked". Widgets don't count toward the four phone windows.
 
 * **Media, battery and focus.** What's playing on the phone shows in the desktop's media controls. A **battery panel**
   lists the phone and every Bluetooth device connected to it that reports a battery (a watch, earbuds with left, right
@@ -216,15 +216,15 @@ switch on features Google has not rolled out to this device. Details:
 
 ## Not finished
 
-* **Clean installs.** During this release, full GBOS and GNOME Integration were installed from scratch on a second
+* **Clean installs.** During v0.6.0-pre, full GBOS and GNOME Integration were installed from scratch on a second
   machine (an HP Chromebook x360 with Ubuntu 26.04), and the uninstaller was run there. The changes after that have
   run only on the developer's long-running install.
 * **The graphical installer** has had few runs outside the developer's machine. If a step fails, its Output pane shows
   the command to run in a terminal.
 * **Two PCs, one phone** (a Pixel 7). Reports from other hardware are very welcome.
-* **Calls are new.** Answer, Decline and Hang up work with real phone calls, but only apps that use Android's standard
-  call notification get the buttons. The call's sound stays on the phone: talking
-  through the PC is not there yet.
+* **Calls are new.** Only apps that use Android's standard call notification get Answer and Decline on the banner.
+  Talking on the PC needs a Bluetooth connection to the phone and has no echo cancellation yet, so headphones sound
+  best. While GBOS's Bluetooth is on, the PC itself has no Bluetooth.
 * **Four phone windows at a time**, counted across all your PCs: the phone helper streams no more than that.
 * **After a phone restart**, GBOS Cast now starts the phone helper again by itself once the phone is unlocked and back
   on the same network as your PC. This is new and lightly tested; **Re-arm** in GBOS Cast does the same by hand.

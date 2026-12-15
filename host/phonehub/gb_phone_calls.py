@@ -132,12 +132,14 @@ class HfpCalls:
                 except GLib.Error as e:
                     self.log(f"bluetooth: could not be switched on: {e.message}")
                     return "Bluetooth is off on this PC."
+        stale_key = False
         for path, _dev in phones:
             try:
                 call(path, DEVICE, "ConnectProfile", GLib.Variant("(s)", (HFP_AG_UUID,)), 30)
             except GLib.Error as e:
                 if not any(k in e.message for k in ("AlreadyConnected", "InProgress", "Already Connected")):
                     self.log(f"bluetooth: the phone did not connect: {e.message}")
+                    stale_key = stale_key or "key-missing" in e.message
                     continue
             for _ in range(32):            # the call service shows the phone a moment after the link is up
                 if self.available():
@@ -145,6 +147,8 @@ class HfpCalls:
                     return ""
                 time.sleep(0.25)
             return "The phone connected, but not for calls. Allow Phone calls for this PC in its Bluetooth settings."
+        if stale_key:                  # the phone holds another key for this adapter's address (GBOS paired with it)
+            return "The pairing with your phone is out of date. Connect it once in Settings → Bluetooth."
         return "Your phone did not answer. Check that its Bluetooth is on and it is nearby."
 
     def info(self):

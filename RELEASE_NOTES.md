@@ -1,151 +1,95 @@
-# GBOS Experience Stack for Linux — v0.6.0-pre
+# GBOS Experience Stack for Linux — v0.7.0-pre
 
-Preview release. The big changes: **GNOME Integration** (your phone on your PC without Waydroid), a rebuilt **Phone
-Desktop** with your phone's widgets, a **battery panel**, **one phone with several PCs**, an **updater and
-uninstaller**, and a first look at **phone calls** from GNOME.
+Preview release. The big changes: **your phone's widgets on the GNOME desktop**, **calls you can make and talk on from
+the PC** over Bluetooth, and a fix for **laptops that would not stay asleep** while GBOS had the Bluetooth adapter.
 
-**Preview quality.** Built and run on the developer's long-running install (a Debian 13 laptop and a Pixel 7). During
-this release, full GBOS and GNOME Integration were also installed from scratch on a second machine (an HP Chromebook
-x360 with Ubuntu 26.04). Expect to read the docs and do some troubleshooting. Back up first: `try.sh` resets Waydroid.
+**Preview quality.** Built and run on the developer's two machines (a Debian 13 laptop and an HP Chromebook x360 with
+Ubuntu 26.04) and one Pixel 7. Expect to read the docs and do some troubleshooting. Back up first: `try.sh` resets
+Waydroid.
 
 **Prerequisite:** for full GBOS, a working Waydroid install, binder included. GNOME Integration needs no Waydroid.
 
-> **Upgrading from v0.5.0-pre?** `git pull`, then run **Update** in the installer, with Wireless debugging on so the
-> phone gets the new GBOS Cast and phone helper. See [Upgrading](#upgrading-from-v050-pre).
+> **Upgrading from v0.6.0-pre?** Stop GBOS, `git pull`, then run **Update** in the installer, with Wireless debugging
+> on so the phone gets the new GBOS Cast and phone helper. See [Upgrading](#upgrading-from-v060-pre).
 
-## New since v0.5.0-pre
+## New since v0.6.0-pre
 
-### GNOME Integration: the phone link without GBOS
+### Phone widgets on the GNOME desktop
 
-- A second install type, chosen on the installer's first page: phone windows, Mirror, Phone Desktop, notifications,
-  calls, phone files, sound, the battery panel and the GNOME menu, **without Waydroid**. Nothing is reset, the download
-  is about 200 MB of build tools, and it suits machines that can't run the Googlebook desktop.
-- A full install can step back to it (Uninstall, first stage), and a GNOME Integration install can become full GBOS
-  later.
+- Pick any of your phone's home-screen widgets with **Add widget** in the top-bar menu. It sits above the desktop icons
+  and below your windows, and updates when it changes on the phone.
+- Click it as you would on the phone, scroll its lists with the mouse wheel or touchpad, and drag it anywhere.
+- Real resizing, as on the phone's home screen: a bigger widget can show more. **Zoom** only scales the picture.
+- A click that opens an app opens it in a phone window, and a widget that asks for settings shows them in one.
+- Each PC has its own widgets. While the phone is away they keep their last picture, faded and marked
+  "Phone not linked".
 
-### Pairing, several PCs and phone restarts
+### Calls from the PC
 
-- Phone setup finds the phone on the network, and can pair it with a QR code that you scan from the phone's Wireless
-  debugging screen.
-- **One phone, several PCs.** Setting the phone up on a second PC no longer unpairs the first. Notifications and media
-  controls reach every paired PC, and an app open in a window on one PC moves over when you open it on another.
-- **After a phone restart**, GBOS Cast starts the phone helper again by itself once the phone is unlocked and on the
-  same network as your PC. Re-arm still does it by hand.
-- After moving to another network, the phone looks for your PCs again instead of keeping an old address.
-- Re-arm and phone setup replace an outdated phone helper.
+With the phone also connected to the PC over Bluetooth:
 
-### Phone windows and Phone Desktop
+- **Talk on the PC.** A call answered from the PC's banner or menu uses the PC's speakers and microphone; one answered
+  on the phone stays there. **Talk here** moves a call that is already up to the PC.
+- **A dialer** in the top-bar menu: search your phone's contacts or type a number, with a keypad for phone menus.
+  Android asks once whether this PC may read your contacts.
+- **Connects by itself.** If the phone isn't connected when you press **Call**, the PC connects to it first, for calls
+  only, so music stays where it was.
+- A call in progress has its own card in the menu, with **Mute**, **Keypad** and **Hang up**. Answering switches the
+  PC's microphone on, and it goes back to muted afterwards if it was muted before.
 
-- **Phone Desktop** is rebuilt as a workspace: apps open in windows you can move, resize, maximize and close; your
-  wallpaper, folders and app icons you can drag; Back, Home and Recents buttons, a searchable app drawer and the
-  notification shade; and your phone's **home-screen widgets**, added from a picker, dragged anywhere and resized with
-  two fingers. On phones without a desktop mode of their own (like the
-  Pixel 7) it no longer shows the phone's taskbar and status bar.
-- **Continue On** opens the app as it is on the phone (the same page), instead of starting it over.
-- Lower latency: each frame is shown as soon as it arrives instead of waiting for the next one to start, and touch
-  events are combined.
-- **At most four phone windows**, counted across all your PCs (the phone's limit). A fifth used to open blank; now the
-  menu says "Maximum phone windows reached".
-- **Locked phone:** opening an app, Mirror or Desktop turns on Pocket mode and asks for the PIN; when the last phone
-  window closes, Pocket mode ends and the phone locks again. Notification clicks and the Continue launcher ask for the
-  PIN the same way.
-- Phone apps opened from Linux always get their own window, never GBOS's cast window.
+This needs PipeWire 1.4 and WirePlumber 0.5 or later. Without Bluetooth, the banner's buttons still work through the
+phone link, and the sound stays on the phone.
 
-### The top-bar menu
+### Fixes
 
-- A **battery panel**: the phone, every Bluetooth device connected to it that reports a battery (watch, earbuds with
-  left, right and case), and Fast Pair earbuds near the phone with their case open (newer ones even with it
-  closed).
-- A **Pinned** row: drag up to four apps onto it. **Recent**, **Pinned** and **All Apps** each fold away, and the menu
-  fits the screen and scrolls on short ones.
-- The app list syncs over the encrypted link, with or without GBOS, with a **Sync** button.
-- A **Notifications** switch hides phone notifications on this PC without clearing them on the phone.
-- Styled like GBOS and following the system colours, with round app icons. It now also loads on GNOME 49 and 50.
-- Dragging an app keeps Dash to Panel's auto-hiding panel (and the menu) open.
-
-### Calls (new)
-
-- An incoming call shows a banner with **Answer** and **Decline** that stays on screen until you choose, also in Do Not
-  Disturb; once you're talking it offers **Hang up**. The phone presses its own buttons, so the voice stays on the
-  phone or your earbuds.
-- Only apps that use Android's standard call notification get the buttons. Answer, Decline and Hang up were tested
-  with real phone calls, with every paired PC's banner following the call.
-
-### Notifications
-
-- Clicking one opens its exact screen in a phone window, without GBOS.
-- Restarting the PC's services (or logging in) no longer leaves old copies behind, and the phone's existing
-  notifications go into the list quietly instead of popping up one banner each.
-
-### The installer
-
-- **Update** (a page in the installer, or `installer/gbos-install.py update`): pulls the new version with git and
-  re-runs only what the changed files feed, puts a newer GBOS Cast and phone helper on the phone, and offers a log out
-  when the GNOME extension changed. It never runs Build and reset.
-- **Uninstall** in stages: back to the phone link only, everything removed, or the downloads and builds deleted too.
-  You see the full list first, and Android's data is only deleted if you choose it.
-- **Free up space** deletes the downloads Prepare has already unpacked, and the built system image once Waydroid has
-  its copy. It lists everything first.
-- Progress for every step, an app-drawer launcher ("GBOS Experience") with its own icon, and the network trust prompt
-  now shows its buttons on Ubuntu 26.04.
-
-### Fixes inside GBOS
-
-- A video app could make GBOS close and restart to its boot animation: the display shim passed the compositor a video
-  format it rejects. The shim now sends the real format, and skips a frame it can't describe instead.
-- On a screen where Android's display is not 1920x1080 (scaling, a side dock), touches landed short of the finger.
-  The input bridge now follows the display's live size.
-- A fresh install no longer shows "There's an internal problem with your device" at every boot, or Play services'
-  "System update: Couldn't update".
-- A fresh install's phone link could stay at "Waiting for connections" because GBOS's own Cross-device services switch
-  starts off. The install guide covers it and `gb-userfixes.sh` warns about it.
-- Waydroid's container service could run out of file descriptors after an hour of setup, and GBOS then failed to
-  restart with "Too many open files". The PC's services now read the container's address without asking that service.
-- Baking the overlay removes stale copies of the vendor libraries that hid newer ones, and Update re-bakes when a
-  release brings new binaries.
+- **A laptop would not stay asleep** while GBOS's Bluetooth was on: it woke within seconds, lid closed, until the
+  battery ran down. The PC now turns Android's Bluetooth off before sleeping and back on after you open the lid.
+- GBOS no longer opens a phone mirroring window every time it starts. The first window you open from Phone Hub gets it.
+- The menu could keep showing "On call" after a call had ended.
 
 ## What's in this release
 
-- **Source** (`gbos-0.6.0-pre-src.tar.gz`): the whole repository.
+- **Source** (`gbos-0.7.0-pre-src.tar.gz`): the whole repository.
 - **Prebuilt Android binaries** (`input-bridge`, `vpd-stub`, `libgb-sf-waydroid.so`, `libgb-hwc-waydroid.so`,
-  `vulkan.hybrid64.so`), checked against the committed [`prebuilt.sha256`](prebuilt.sha256) on download.
-  `input-bridge` and `libgb-hwc-waydroid.so` are new builds (the fixes above).
+  `vulkan.hybrid64.so`), checked against the committed [`prebuilt.sha256`](prebuilt.sha256) on download. They are the
+  same as in v0.6.0-pre.
 
 ```sh
 installer/gbos-install.py fetch-prebuilt \
-  --url https://github.com/thewraith420/gbos-waydroid/releases/download/v0.6.0-pre --dest DIR
+  --url https://github.com/thewraith420/gbos-waydroid/releases/download/v0.7.0-pre --dest DIR
 ```
 
-GBOS Cast (1.25) and the phone helper (v61) are built from source by the installer.
+GBOS Cast (1.38) and the phone helper (v62) are built from source by the installer.
 
-## Upgrading from v0.5.0-pre
+## Upgrading from v0.6.0-pre
 
 You don't need to reinstall, and **don't re-run `try.sh`** (it resets Waydroid).
 
-1. `git pull` in your copy of the repository.
-2. Open the installer (`installer/gbos-installer-gui.py`), go to **Update**, press **Check for updates**, then
+1. **Stop GBOS**, so the update can restart the Bluetooth service. If it was running, reboot after updating.
+2. `git pull` in your copy of the repository.
+3. Open the installer (`installer/gbos-installer-gui.py`), go to **Update**, press **Check for updates**, then
    **Update**. In a terminal: `installer/gbos-install.py update status`, then `installer/gbos-install.py update`, as
    your normal user (never with sudo).
-3. Have **Wireless debugging** on, so Update can put GBOS Cast 1.25 and the phone helper v61 on the phone. If it can't
-   find the phone, it asks; skipping is safe, and the next Update does it.
-4. Log out and back in when it offers to, so GNOME loads the new extension.
+4. Have **Wireless debugging** on, so Update can put GBOS Cast 1.38 and the phone helper v62 on the phone.
+5. Log out and back in when it offers to, so GNOME loads the new extension.
 
-An install from before the updater existed has no record of its version, so its first Update runs every step once. On
-full GBOS that includes baking the overlay again, which brings in the fixed display shim and input bridge.
-
-Coming from v0.4.0-pre or earlier? Follow the [v0.5.0-pre upgrade steps](https://github.com/thewraith420/gbos-waydroid/releases/tag/v0.5.0-pre)
-first: that release encrypted the phone link, and the phone has to be paired again.
+Coming from an older version? Read the [releases page](https://github.com/thewraith420/gbos-waydroid/releases):
+v0.5.0-pre encrypted the phone link, and the phone has to be paired again.
 
 ## Known limits
 
-- The call's sound stays on the phone: talking through the PC is not there yet.
-- The clean installs on the second machine were done during this release, before its last changes; those ran only on
-  the developer's install. The graphical installer has had few runs outside the developer's machine.
-- Starting the phone helper by itself after a phone restart is new and lightly tested.
-- At most four phone windows at a time, across all your PCs.
+- Calls over Bluetooth have no echo cancellation, so headphones sound best. If people say you sound harsh, lower the
+  microphone's input volume (about 40% worked here).
+- While GBOS's Bluetooth is on, the PC itself has no Bluetooth, so calls can't be talked on the PC then.
+- GBOS and the PC share one Bluetooth adapter, but each pairs with the phone for itself. After GBOS has paired with the
+  phone, the PC may need connecting once in **Settings → Bluetooth** before calls work from it again.
+- Only apps that use Android's standard call notification get Answer and Decline on the banner.
+- The sleep fix has had one short test on real hardware, not yet an overnight one.
+- At most four phone windows at a time, across all your PCs. Widgets don't count toward them.
+- A clean install was not re-run for this release. The graphical installer has had few runs outside the developer's
+  machines.
 - After a long time away, Google's Cross-Device link inside GBOS can stay at "Looking for your nearby devices" until
   GBOS is restarted.
-- Two PCs and one phone. The optional hybrid-GPU mode and kernel add-ons were not re-tested for this release.
 
 ## Before you install
 
