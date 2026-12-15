@@ -413,6 +413,10 @@ class CallDialog extends ModalDialog.ModalDialog {
             if (this._gone)
                 return;
             this._sub.text = reply?.ok ? CALL_SUBTITLE : (reply?.error ?? 'The phone bridge did not answer.');
+            if (reply?.repair) {
+                this._stepAside();
+                return;
+            }
             this._loadContacts();
         });
     }
@@ -559,6 +563,23 @@ class CallDialog extends ModalDialog.ModalDialog {
                 return;
             }
             this._status.text = reply?.error || 'The phone bridge did not answer.';
+            if (reply?.repair)
+                this._stepAside();
+        });
+    }
+
+    // A pairing question is waiting as a notification, and this modal window would keep it from being clicked.
+    _stepAside() {
+        this._status.text = this._sub.text;
+        this._asideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2500, () => {
+            this._asideId = 0;
+            if (!this._gone)
+                this.close();
+            return GLib.SOURCE_REMOVE;
+        });
+        this.connect('destroy', () => {
+            if (this._asideId)
+                GLib.source_remove(this._asideId);
         });
     }
 });

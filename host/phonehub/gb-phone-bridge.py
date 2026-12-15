@@ -757,7 +757,7 @@ class Bridge:
                     # on the radio, so it runs on this client's own thread, not the main loop.
                     error = self.calls.connect_phone() if op == "connect" or op.startswith("dial:") else ""
                     if error:
-                        reply = {"ok": False, "error": error}
+                        reply = {"ok": False, "error": error, "repair": error == gb_phone_calls.REPAIRING}
                     elif op == "connect":
                         reply = _on_main(lambda: self._publish_calls() or {"ok": True})
                     else:

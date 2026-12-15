@@ -50,16 +50,34 @@ RINGING = ("incoming", "waiting")
 UP = ("active", "dialing", "alerting", "held")
 
 
+class Progress:
+    """One banner that is rewritten as a re-pair moves along (so the person is never left guessing what to do)."""
+
+    def __init__(self, bus):
+        self.bus, self.nid = bus, 0
+
+    def show(self, text, seconds=0):
+        try:
+            self.nid = self.bus.call_sync(
+                NOTIF, "/org/freedesktop/Notifications", NOTIF, "Notify",
+                GLib.Variant("(susssasa{sv}i)", ("GBOS", self.nid, "bluetooth-symbolic", "Pairing with your phone", text,
+                                                 [], {"urgency": GLib.Variant("y", 1)}, seconds * 1000 if seconds else -1)),
+                GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+        except GLib.Error:
+            pass
+
+
 class PairAgent:
     """Answers BlueZ's "confirm this pairing code" while the dialer connects a phone whose saved key no longer matches.
 
     It exists only for the length of one connect, answers only for the phone being connected, and never accepts by
     itself: the 6-digit code goes up as a notification with Accept / Cancel, and no answer in CONFIRM_WAIT_S is a No."""
 
-    def __init__(self, system, session, log):
+    def __init__(self, system, session, log, progress=None):
         self.system, self.session, self.log = system, session, log
+        self.progress = progress or (lambda _t: None)
         self.devices = set()       # device paths this connect is for
-        self.pending = None        # (invocation, notification id, timer) of the question on screen
+        self.pending = None        # (callback(yes), notification id, timer) of the question on screen
         self.reg = None
         self.sub = None
         self.node = Gio.DBusNodeInfo.new_for_xml(AGENT_XML)
@@ -115,25 +133,49 @@ class PairAgent:
             inv.return_dbus_error("org.bluez.Error.Rejected", "not supported")
 
     def _ask(self, inv, passkey):
+        body = ("Your phone is showing a pairing request too. Check that the code is the same on both, then accept "
+                f"on both. Accept the request on your phone as well.\n\nCode: {passkey:06d}" if passkey is not None
+                else "Accept the pairing request on your phone as well as here.")
+
+        def done(yes):
+            if yes:
+                inv.return_value(None)
+            else:
+                inv.return_dbus_error("org.bluez.Error.Rejected", "declined")
+        if not self._show("Pair with your phone again", body, "Accept", done):
+            inv.return_dbus_error("org.bluez.Error.Rejected", "no prompt")
+
+    def question(self, title, body, yes_label, wait_s=CONFIRM_WAIT_S):
+        """Ask the person something and wait (on the caller's thread, never the main loop). True only on `yes_label`."""
+        got = threading.Event()
+        result = []
+
+        def done(yes):
+            result.append(bool(yes))
+            got.set()
+        if not self._show(title, body, yes_label, done):
+            return False
+        got.wait(wait_s + 5)
+        return bool(result and result[0])
+
+    def _show(self, title, body, yes_label, done):
         self._answer(False)
-        body = ("Check that this code is the same on your phone, then accept on both.\n\n"
-                f"Code: {passkey:06d}" if passkey is not None else "Accept on your phone and here to pair.")
         try:
             nid = self.session.call_sync(
                 NOTIF, "/org/freedesktop/Notifications", NOTIF, "Notify",
-                GLib.Variant("(susssasa{sv}i)", ("GBOS", 0, "bluetooth-symbolic", "Pair with your phone again", body,
-                                                 ["accept", "Accept", "cancel", "Cancel"],
+                GLib.Variant("(susssasa{sv}i)", ("GBOS", 0, "bluetooth-symbolic", title, body,
+                                                 ["accept", yes_label, "cancel", "Cancel"],
                                                  {"urgency": GLib.Variant("y", 2), "resident": GLib.Variant("b", True)},
                                                  -1)),
                 GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
         except GLib.Error as e:
             self.log(f"bluetooth: could not show the pairing prompt: {e.message}")
-            inv.return_dbus_error("org.bluez.Error.Rejected", "no prompt")
-            return
+            return False
         timer = GLib.timeout_source_new_seconds(CONFIRM_WAIT_S)
         timer.set_callback(lambda *_: self._answer(False) and False)
         timer.attach(None)
-        self.pending = (inv, nid, timer)
+        self.pending = (done, nid, timer)
+        return True
 
     def _on_notif(self, _c, _s, _p, _i, sig, params, *_):
         if not self.pending:
@@ -149,20 +191,21 @@ class PairAgent:
     def _answer(self, yes, reply=True):
         if not self.pending:
             return
-        inv, nid, timer = self.pending
+        done, nid, timer = self.pending
         self.pending = None
         timer.destroy()
         if reply:
-            if yes:
-                inv.return_value(None)
-            else:
-                inv.return_dbus_error("org.bluez.Error.Rejected", "declined")
+            done(yes)
         try:
             self.session.call_sync(NOTIF, "/org/freedesktop/Notifications", NOTIF, "CloseNotification",
                                    GLib.Variant("(u)", (nid,)), None, Gio.DBusCallFlags.NONE, 2000, None)
         except GLib.Error:
             pass
         self.log(f"bluetooth: pairing code {'accepted' if yes else 'not accepted'} here")
+
+
+REPAIRING = ("Your phone needs to be paired again. Answer the notification, then open the dialer again "
+             "once it says the phone is paired.")
 
 
 class HfpCalls:
@@ -177,6 +220,8 @@ class HfpCalls:
         self.on_calls_changed = on_calls_changed     # any change at all (the Phone Hub menu's call section)
         self.dialled = {}          # audio gateway -> when a number was dialled there from this PC (monotonic)
         self._connecting = threading.Lock()
+        self._repairing = False        # a re-pair is waiting on the person; calls are not connected meanwhile
+        self._no_repair_until = 0      # after a No (or no answer) to "Pair again?", not asked again for a while
         try:        # taken here, on the main loop, so BlueZ's questions to the pairing agent are answered there
             self.system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         except GLib.Error:
@@ -238,6 +283,8 @@ class HfpCalls:
         with self._connecting:
             if self.available():
                 return ""
+            if self._repairing:
+                return REPAIRING
             try:
                 return self._connect()
             except GLib.Error as e:
@@ -265,26 +312,105 @@ class HfpCalls:
                 except GLib.Error as e:
                     self.log(f"bluetooth: could not be switched on: {e.message}")
                     return "Bluetooth is off on this PC."
-        agent = PairAgent(system, self.bus, self.log) if self.system else None
+        self._progress = Progress(self.bus)
+        agent = PairAgent(system, self.bus, self.log, self._progress.show) if self.system else None
         if agent and not agent.start([p for p, _d in phones]):
             agent = None
+        self._owns_agent = False
         try:
             return self._connect_phones(call, phones, agent)
         finally:
-            if agent:
+            if agent and not self._owns_agent:
                 agent.stop()
+
+    def _repair(self, call, path, dev, agent):
+        """The phone and this PC no longer agree on a pairing (the phone refused, or the saved key is missing). With the
+        person's yes: forget it here, find the phone again, pair afresh through `agent` (the code is compared on both
+        screens). Returns the phone's new device path, or an error message to show."""
+        addr, adapter = dev.get("Address", ""), dev["Adapter"]
+        if not agent.question(
+                "Pair with your phone again?",
+                "This PC and your phone no longer agree on their Bluetooth pairing. Pairing again forgets the old one "
+                "here. Open Bluetooth settings on your phone and keep that screen open, then press Pair again.",
+                "Pair again"):
+            self._no_repair_until = time.monotonic() + 600
+            return "The pairing with your phone is out of date. Pair again when asked, or connect it in Settings → Bluetooth."
+        self.log("bluetooth: renewing the phone's pairing")
+        agent.progress("Looking for your phone. Keep Bluetooth settings open on it.")
+        try:
+            call(adapter, "org.bluez.Adapter1", "RemoveDevice", GLib.Variant("(o)", (path,)), 10)
+            call(adapter, ADAPTER, "StartDiscovery", None, 10)
+        except GLib.Error as e:
+            self.log(f"bluetooth: could not start the re-pair: {e.message}")
+            return "Bluetooth could not start pairing. Connect the phone in Settings → Bluetooth."
+        new = None
+        try:
+            for _ in range(60):
+                objs = call("/", OM, "GetManagedObjects", None, 5).unpack()[0]
+                new = next((p for p, ifs in objs.items()
+                            if ifs.get(DEVICE, {}).get("Address") == addr and ifs[DEVICE].get("Adapter") == adapter), None)
+                if new:
+                    break
+                time.sleep(1)
+        finally:
+            try:
+                call(adapter, ADAPTER, "StopDiscovery", None, 5)
+            except GLib.Error:
+                pass
+        if not new:
+            return "Your phone was not found. Open Bluetooth settings on the phone, keep it open, and try again."
+        agent.devices.add(new)
+        agent.progress("Found your phone. A pairing request is coming: accept it on the phone, and the code here.")
+        try:
+            call(new, DEVICE, "Pair", None, 150)
+            call(new, PROPS, "Set", GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", True))), 5)
+        except GLib.Error as e:
+            self.log(f"bluetooth: pairing again failed: {e.message}")
+            return "Pairing with the phone was not completed."
+        self.log("bluetooth: phone paired again")
+        return new
+
+    def _repair_task(self, call, path, dev, agent):
+        try:
+            new = self._repair(call, path, dev, agent)
+            if new.startswith("/"):
+                try:
+                    call(new, DEVICE, "ConnectProfile", GLib.Variant("(s)", (HFP_AG_UUID,)), 60)
+                except GLib.Error as e:
+                    if not any(k in e.message for k in ("AlreadyConnected", "InProgress", "Already Connected")):
+                        self.log(f"bluetooth: the phone did not connect after pairing: {e.message}")
+                        new = "Paired, but the phone did not connect for calls. Try Call again."
+                if new.startswith("/"):
+                    new = "Your phone is paired again."
+            self.log(f"bluetooth: re-pair finished: {new}")
+            self._progress.show(new, 10)
+        except Exception as e:      # never leave the dialer waiting on a flag
+            self.log(f"bluetooth: re-pair failed: {e}")
+        finally:
+            agent.stop()
+            self._repairing = False
 
     def _connect_phones(self, call, phones, agent):
         stale_key = False
-        for path, _dev in phones:
+        offered = False
+        for path, dev in phones:
             try:
                 # long enough for a person to compare a pairing code on both screens when the saved key is stale
                 call(path, DEVICE, "ConnectProfile", GLib.Variant("(s)", (HFP_AG_UUID,)), 150 if agent else 30)
             except GLib.Error as e:
                 if not any(k in e.message for k in ("AlreadyConnected", "InProgress", "Already Connected")):
                     self.log(f"bluetooth: the phone did not connect: {e.message}")
-                    stale_key = stale_key or "key-missing" in e.message
-                    continue
+                    broken = any(k in e.message for k in ("key-missing", "connection-refused", "authentication"))
+                    stale_key = stale_key or broken
+                    if broken and agent and not offered and time.monotonic() >= self._no_repair_until:
+                        offered = True
+                        # The question is a notification, and the dialer (a modal window) would keep it from being
+                        # clicked: so answer the dialer now, with its window closing, and carry on in the background.
+                        self._repairing = self._owns_agent = True
+                        threading.Thread(target=self._repair_task, args=(call, path, dev, agent), daemon=True).start()
+                        return REPAIRING
+                    else:
+                        continue
             for _ in range(32):            # the call service shows the phone a moment after the link is up
                 if self.available():
                     self.log("bluetooth: phone connected for calls")
