@@ -83,6 +83,12 @@ do_system() {
         # the firewall watcher is safe to restart (it just re-applies), so a re-install replaces a running old copy;
         # lan/wifi are not restarted under a running container
         for c in "${COMPONENTS[@]}"; do if [ "$c" = firewall ]; then ctl restart "${SYS_UNIT[$c]}"; fi; done
+        # nor bt while GBOS has the adapter (a restart would pull it away); then the new copy starts at the next boot
+        for c in "${COMPONENTS[@]}"; do
+            [ "$c" = bt ] && [ -z "$STAGE" ] || continue
+            if [ -z "$(ss -Htn state established '( sport = :6611 )' 2>/dev/null)" ]; then ctl try-restart "${SYS_UNIT[$c]}"
+            else say "gb-bt-bridge is in use: restart it after stopping GBOS (sudo systemctl restart gb-bt-bridge), or reboot"; fi
+        done
         say ""
         say "The container halves (gb-lan.sh, gb-wifi.sh, the apps) are installed by recipe/bake-apps.sh."
         say "Restart Waydroid afterwards so the container picks everything up."

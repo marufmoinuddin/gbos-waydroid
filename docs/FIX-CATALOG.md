@@ -179,6 +179,8 @@ source now uses 1080.
 4. **The HAL launcher ran before the container had a network** and fell back to the simulation: it now retries its probe. The host helper also learned to find the adapter by itself (it
    moves between `hci0` and `hci1` when the dongle re-enumerates) and to take it over in 0.03 s instead of 33 s. A slow takeover makes Android's HCI client give up after ~3 s and crash-loop
    to "Reached maximum retry to restart Bluetooth".
+5. **A laptop would not stay asleep while Android Bluetooth was on**: with the adapter held, every suspend woke again within seconds, lid closed, until the battery ran down. The host helper now
+   delays sleep (logind inhibitor), turns Android Bluetooth off so the adapter goes back to the host, and turns it on again after a wake with the lid open.
 *Where:* `host/system/gb-bt-bridge.py`, `android/bthal_app`, `recipe/gb-bthal.sh`, `recipe/zzz-googlebook-waydroid.rc`. *Status:* verified (a real adapter works, Quick Share confirmed). A cold boot can still lose the race
 described in 4; restarting `vendor.bluetooth-1-1` after boot picks the real adapter.
 

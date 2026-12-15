@@ -11,6 +11,9 @@ helper runs on the HOST.  When the container's Bluetooth HAL (bthal_app, Java) c
 and when the container disconnects (Android Bluetooth turned off, or Waydroid stopped) it closes the channel and asks BlueZ to
 power the adapter back on, so host Bluetooth works again.  While the container holds the adapter, host Bluetooth is unavailable.
 
+A held adapter wakes a sleeping laptop again within seconds, all night, so it is handed back around every suspend: Android
+Bluetooth is turned off before the machine sleeps and on again after it wakes with the lid open (see SleepGuard).
+
   sudo ./gb-bt-bridge.py                  run the bridge (normally started by the systemd unit gb-bt-bridge.service)
   sudo ./gb-bt-bridge.py --selftest       take the adapter, send HCI_Reset + Read_Local_Version, release it, print results
         ./gb-bt-bridge.py --fake          no hardware: a tiny fake controller (answers HCI commands with Command Complete)
@@ -23,6 +26,7 @@ import ipaddress
 import logging
 import os
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -40,6 +44,8 @@ H4_CMD, H4_ACL, H4_SCO, H4_EVT, H4_ISO = 1, 2, 3, 4, 5
 
 log = logging.getLogger("gb-bt-bridge")
 _libc = ctypes.CDLL("libc.so.6", use_errno=True)
+RESTORE_FLAG = "/var/lib/gb-bt-bridge/restore"    # there while Android Bluetooth is off only because this turned it off
+RELEASE_WAIT_S = 3.5             # logind waits InhibitDelayMaxSec (5 s by default) before it sleeps anyway
 
 
 class SockaddrHci(ctypes.Structure):
@@ -195,7 +201,148 @@ def _send_frame(conn, payload):
     conn.sendall(struct.pack(">H", len(payload)) + payload)
 
 
-def serve(conn, hci):
+def android_shell(args, timeout):
+    """Run a command in the container (`waydroid shell` thaws a frozen one). Returns its output, "" if it could not run."""
+    exe = shutil.which("waydroid") or "/usr/bin/waydroid"
+    try:
+        r = subprocess.run([exe, "shell", "--"] + args, capture_output=True, text=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL)
+        return r.stdout.strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        log.debug("waydroid shell %s failed: %s", " ".join(args), e)
+        return ""
+
+
+class SleepGuard:
+    """Hands the adapter back to the host for as long as the machine is asleep, or woken with the lid still shut.
+
+    Before a suspend: refuse new takeovers, turn Android Bluetooth off and wait for the adapter to be released (drop the
+    connection if Android does not let go in time). After it: once the lid is open (or the machine is docked), turn Android
+    Bluetooth on again. A lid that stays shut leaves it off, because logind goes back to sleep 30 s after a wake."""
+
+    def __init__(self, shell=android_shell, lid_shut=lambda: False, flag=RESTORE_FLAG):
+        self.shell, self.lid_shut, self.flag = shell, lid_shut, flag
+        self.sleeping = False
+        self.holding_off = False          # takeovers are refused
+        self.lock = threading.Lock()
+        self.conn = None                  # the session that has (or is taking) the adapter
+        self.released = threading.Event()
+        self.released.set()
+        self.next_try = 0.0
+
+    def claim(self, conn):
+        """A container asks for the adapter. False: not now."""
+        with self.lock:
+            if self.holding_off:
+                return False
+            self.conn = conn
+            self.released.clear()
+            return True
+
+    def release(self):
+        with self.lock:
+            self.conn = None
+            self.released.set()
+
+    def before_sleep(self):
+        with self.lock:
+            self.sleeping = self.holding_off = True
+            conn = self.conn
+        if conn is None:
+            return
+        log.info("going to sleep: turning Android Bluetooth off to hand the adapter back")
+        deadline = time.monotonic() + RELEASE_WAIT_S
+        try:
+            os.makedirs(os.path.dirname(self.flag), exist_ok=True)
+            open(self.flag, "w").close()
+        except OSError as e:
+            log.warning("cannot write %s: %s", self.flag, e)
+        self.shell(["cmd", "bluetooth_manager", "disable"], RELEASE_WAIT_S - 0.5)
+        if not self.released.wait(max(0.2, deadline - time.monotonic())):
+            log.warning("Android did not let go of the adapter: dropping its connection")
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.released.wait(1.0)
+
+    def after_sleep(self):
+        self.sleeping = False
+        self.next_try = 0.0
+        self.tick()
+
+    def tick(self):
+        """Every couple of seconds: end the hold-off, and put Android Bluetooth back if we turned it off."""
+        if self.sleeping or self.lid_shut():
+            return
+        with self.lock:
+            self.holding_off = False
+        if not os.path.exists(self.flag) or time.monotonic() < self.next_try:
+            return
+        self.next_try = time.monotonic() + 10     # the container may be stopped; ask again later
+        self.shell(["cmd", "bluetooth_manager", "enable"], 8)
+        if self.shell(["settings", "get", "global", "bluetooth_on"], 8) in ("1", "2"):   # anything else: not running
+            log.info("awake: Android Bluetooth is on again")
+            try:
+                os.remove(self.flag)
+            except OSError:
+                pass
+
+
+def watch_sleep():
+    """A SleepGuard wired to logind, or None where that is not possible (the bridge still works, without it)."""
+    try:
+        from gi.repository import Gio, GLib
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    except Exception as e:
+        log.warning("no logind connection, the adapter stays taken during sleep: %s", e)
+        return None
+    login1 = ("org.freedesktop.login1", "/org/freedesktop/login1")
+    held = []                             # the delay inhibitor's fd
+
+    def prop(name):
+        try:
+            return bus.call_sync(*login1, "org.freedesktop.DBus.Properties", "Get",
+                                 GLib.Variant("(ss)", (login1[0] + ".Manager", name)), None, 0, 2000, None).unpack()[0]
+        except GLib.Error:
+            return False
+
+    def inhibit():
+        try:
+            res, fds = bus.call_with_unix_fd_list_sync(
+                *login1, login1[0] + ".Manager", "Inhibit",
+                GLib.Variant("(ssss)", ("sleep", "gb-bt-bridge", "Hand the Bluetooth adapter back", "delay")),
+                GLib.VariantType("(h)"), 0, 5000, None, None)
+            held.append(fds.get(res.unpack()[0]))
+        except GLib.Error as e:
+            log.warning("cannot delay sleep: %s", e)
+
+    guard = SleepGuard(lid_shut=lambda: prop("LidClosed") and not prop("Docked"))
+
+    def on_sleep(_c, _s, _p, _i, _sig, params):
+        if params.unpack()[0]:
+            try:
+                guard.before_sleep()
+            finally:
+                while held:
+                    os.close(held.pop())
+        else:
+            inhibit()
+            guard.after_sleep()
+
+    def on_tick():
+        guard.tick()
+        return True
+
+    bus.signal_subscribe(login1[0], login1[0] + ".Manager", "PrepareForSleep", login1[1], None,
+                         Gio.DBusSignalFlags.NONE, on_sleep)
+    inhibit()
+    GLib.timeout_add_seconds(2, on_tick)
+    threading.Thread(target=GLib.MainLoop().run, daemon=True).start()
+    return guard
+
+
+def serve(conn, hci, guard=None):
     """Forward packets between the container (TCP, framed) and the controller until either side goes away.
 
     Handshake: the container's first frame is a 0x00 'hello'.  Only then is the adapter taken (a bare port probe, as done by the
@@ -210,6 +357,18 @@ def serve(conn, hci):
         log.info("no hello from client (port probe?), adapter not touched")
         return
     conn.settimeout(None)
+    if guard and not guard.claim(conn):
+        log.info("asleep or lid shut: not taking the adapter")
+        _send_frame(conn, b"\xff")
+        return
+    try:
+        _session(conn, hci, buf)
+    finally:
+        if guard:
+            guard.release()
+
+
+def _session(conn, hci, buf):
     try:
         hci.open()
     except Exception as e:
@@ -251,7 +410,7 @@ def _split(buf):
     return None, buf
 
 
-def run_bridge(args, make_hci):
+def run_bridge(args, make_hci, guard=None):
     net = ipaddress.ip_network(args.allow)
     srv = None
     said = None
@@ -280,7 +439,7 @@ def run_bridge(args, make_hci):
         log.info("container connected from %s", peer[0])
         hci = make_hci()
         try:
-            serve(conn, _Wrap(hci))
+            serve(conn, _Wrap(hci), guard)
         except Exception as e:                 # keep the daemon alive; the adapter was released in serve()'s finally
             log.error("session ended with error: %s", e)
         finally:
@@ -374,7 +533,10 @@ def main():
         return
     if not a.fake and os.geteuid() != 0:
         sys.exit("needs root to take the adapter (or use --fake): run with sudo")
-    run_bridge(a, (lambda: FakeHci()) if a.fake else (lambda: RealHci(None if auto_hci else a.hci)))
+    if a.fake:
+        run_bridge(a, FakeHci)
+    else:
+        run_bridge(a, lambda: RealHci(None if auto_hci else a.hci), watch_sleep())
 
 
 if __name__ == "__main__":
