@@ -30,10 +30,139 @@ BLUEZ = "org.bluez"
 DEVICE = "org.bluez.Device1"
 ADAPTER = "org.bluez.Adapter1"
 HFP_AG_UUID = "0000111f-0000-1000-8000-00805f9b34fb"     # a phone's side of hands-free
+AGENT_PATH = "/org/gbos/PairAgent"
+AGENT_XML = """<node><interface name="org.bluez.Agent1">
+<method name="Release"/>
+<method name="RequestPinCode"><arg type="o" direction="in"/><arg type="s" direction="out"/></method>
+<method name="DisplayPinCode"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+<method name="RequestPasskey"><arg type="o" direction="in"/><arg type="u" direction="out"/></method>
+<method name="DisplayPasskey"><arg type="o" direction="in"/><arg type="u" direction="in"/><arg type="q" direction="in"/></method>
+<method name="RequestConfirmation"><arg type="o" direction="in"/><arg type="u" direction="in"/></method>
+<method name="RequestAuthorization"><arg type="o" direction="in"/></method>
+<method name="AuthorizeService"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+<method name="Cancel"/>
+</interface></node>"""
+NOTIF = "org.freedesktop.Notifications"
+CONFIRM_WAIT_S = 120      # how long the person has to compare the code on both screens
 
 DIAL_GRACE_S = 10     # a number just dialled from here: how long its call may take to show up before we give up on it
 RINGING = ("incoming", "waiting")
 UP = ("active", "dialing", "alerting", "held")
+
+
+class PairAgent:
+    """Answers BlueZ's "confirm this pairing code" while the dialer connects a phone whose saved key no longer matches.
+
+    It exists only for the length of one connect, answers only for the phone being connected, and never accepts by
+    itself: the 6-digit code goes up as a notification with Accept / Cancel, and no answer in CONFIRM_WAIT_S is a No."""
+
+    def __init__(self, system, session, log):
+        self.system, self.session, self.log = system, session, log
+        self.devices = set()       # device paths this connect is for
+        self.pending = None        # (invocation, notification id, timer) of the question on screen
+        self.reg = None
+        self.sub = None
+        self.node = Gio.DBusNodeInfo.new_for_xml(AGENT_XML)
+
+    def start(self, devices):
+        self.devices = set(devices)
+        try:
+            self.reg = self.system.register_object(AGENT_PATH, self.node.interfaces[0], self._method_call, None, None)
+            self.sub = [self.session.signal_subscribe(NOTIF, NOTIF, sig, "/org/freedesktop/Notifications", None,
+                                                      Gio.DBusSignalFlags.NONE, self._on_notif)
+                        for sig in ("ActionInvoked", "NotificationClosed")]
+            for method, args in (("RegisterAgent", GLib.Variant("(os)", (AGENT_PATH, "DisplayYesNo"))),
+                                 ("RequestDefaultAgent", GLib.Variant("(o)", (AGENT_PATH,)))):
+                self.system.call_sync(BLUEZ, "/org/bluez", "org.bluez.AgentManager1", method, args, None,
+                                      Gio.DBusCallFlags.NONE, 5000, None)
+            return True
+        except (GLib.Error, TypeError) as e:
+            self.log(f"bluetooth: pairing prompt unavailable: {getattr(e, 'message', e)}")
+            self.stop()
+            return False
+
+    def stop(self):
+        self._answer(False)
+        try:
+            self.system.call_sync(BLUEZ, "/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent",
+                                  GLib.Variant("(o)", (AGENT_PATH,)), None, Gio.DBusCallFlags.NONE, 3000, None)
+        except GLib.Error:
+            pass
+        for s in self.sub or []:
+            self.session.signal_unsubscribe(s)
+        self.sub = None
+        if self.reg:
+            self.system.unregister_object(self.reg)
+            self.reg = None
+        self.devices = set()
+
+    # ---- BlueZ asks
+    def _method_call(self, _conn, _sender, _path, _iface, method, params, inv):
+        args = params.unpack()
+        dev = args[0] if args and isinstance(args[0], str) else ""
+        if method in ("Release", "DisplayPinCode", "DisplayPasskey"):
+            inv.return_value(None)
+        elif method == "Cancel":
+            self._answer(False, reply=False)
+            inv.return_value(None)
+        elif dev not in self.devices:
+            inv.return_dbus_error("org.bluez.Error.Rejected", "not the phone being connected")
+        elif method == "AuthorizeService":      # a paired phone being connected on purpose, from here
+            inv.return_value(None)
+        elif method in ("RequestConfirmation", "RequestAuthorization"):
+            self._ask(inv, args[1] if method == "RequestConfirmation" else None)
+        else:                                   # a PIN or passkey typed here: not supported
+            inv.return_dbus_error("org.bluez.Error.Rejected", "not supported")
+
+    def _ask(self, inv, passkey):
+        self._answer(False)
+        body = ("Check that this code is the same on your phone, then accept on both.\n\n"
+                f"Code: {passkey:06d}" if passkey is not None else "Accept on your phone and here to pair.")
+        try:
+            nid = self.session.call_sync(
+                NOTIF, "/org/freedesktop/Notifications", NOTIF, "Notify",
+                GLib.Variant("(susssasa{sv}i)", ("GBOS", 0, "bluetooth-symbolic", "Pair with your phone again", body,
+                                                 ["accept", "Accept", "cancel", "Cancel"],
+                                                 {"urgency": GLib.Variant("y", 2), "resident": GLib.Variant("b", True)},
+                                                 -1)),
+                GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+        except GLib.Error as e:
+            self.log(f"bluetooth: could not show the pairing prompt: {e.message}")
+            inv.return_dbus_error("org.bluez.Error.Rejected", "no prompt")
+            return
+        timer = GLib.timeout_source_new_seconds(CONFIRM_WAIT_S)
+        timer.set_callback(lambda *_: self._answer(False) and False)
+        timer.attach(None)
+        self.pending = (inv, nid, timer)
+
+    def _on_notif(self, _c, _s, _p, _i, sig, params, *_):
+        if not self.pending:
+            return
+        args = params.unpack()
+        if args[0] != self.pending[1]:
+            return
+        if sig == "ActionInvoked":
+            self._answer(args[1] == "accept")
+        else:
+            self._answer(False)
+
+    def _answer(self, yes, reply=True):
+        if not self.pending:
+            return
+        inv, nid, timer = self.pending
+        self.pending = None
+        timer.destroy()
+        if reply:
+            if yes:
+                inv.return_value(None)
+            else:
+                inv.return_dbus_error("org.bluez.Error.Rejected", "declined")
+        try:
+            self.session.call_sync(NOTIF, "/org/freedesktop/Notifications", NOTIF, "CloseNotification",
+                                   GLib.Variant("(u)", (nid,)), None, Gio.DBusCallFlags.NONE, 2000, None)
+        except GLib.Error:
+            pass
+        self.log(f"bluetooth: pairing code {'accepted' if yes else 'not accepted'} here")
 
 
 class HfpCalls:
@@ -48,6 +177,10 @@ class HfpCalls:
         self.on_calls_changed = on_calls_changed     # any change at all (the Phone Hub menu's call section)
         self.dialled = {}          # audio gateway -> when a number was dialled there from this PC (monotonic)
         self._connecting = threading.Lock()
+        try:        # taken here, on the main loop, so BlueZ's questions to the pairing agent are answered there
+            self.system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        except GLib.Error:
+            self.system = None
         for sig, iface in (("InterfacesAdded", OM), ("InterfacesRemoved", OM), ("PropertiesChanged", PROPS)):
             bus.signal_subscribe(SERVICE, iface, sig, None, None, Gio.DBusSignalFlags.NONE, self._on_change)
         GLib.idle_add(self._settle)
@@ -112,7 +245,7 @@ class HfpCalls:
                 return "Bluetooth is not available on this PC."
 
     def _connect(self):
-        system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        system = self.system or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
 
         def call(path, iface, method, args, seconds):
             return system.call_sync(BLUEZ, path, iface, method, args, None, Gio.DBusCallFlags.NONE, seconds * 1000, None)
@@ -132,10 +265,21 @@ class HfpCalls:
                 except GLib.Error as e:
                     self.log(f"bluetooth: could not be switched on: {e.message}")
                     return "Bluetooth is off on this PC."
+        agent = PairAgent(system, self.bus, self.log) if self.system else None
+        if agent and not agent.start([p for p, _d in phones]):
+            agent = None
+        try:
+            return self._connect_phones(call, phones, agent)
+        finally:
+            if agent:
+                agent.stop()
+
+    def _connect_phones(self, call, phones, agent):
         stale_key = False
         for path, _dev in phones:
             try:
-                call(path, DEVICE, "ConnectProfile", GLib.Variant("(s)", (HFP_AG_UUID,)), 30)
+                # long enough for a person to compare a pairing code on both screens when the saved key is stale
+                call(path, DEVICE, "ConnectProfile", GLib.Variant("(s)", (HFP_AG_UUID,)), 150 if agent else 30)
             except GLib.Error as e:
                 if not any(k in e.message for k in ("AlreadyConnected", "InProgress", "Already Connected")):
                     self.log(f"bluetooth: the phone did not connect: {e.message}")
@@ -148,7 +292,7 @@ class HfpCalls:
                 time.sleep(0.25)
             return "The phone connected, but not for calls. Allow Phone calls for this PC in its Bluetooth settings."
         if stale_key:                  # the phone holds another key for this adapter's address (GBOS paired with it)
-            return "The pairing with your phone is out of date. Connect it once in Settings → Bluetooth."
+            return "The pairing with your phone is out of date and was not renewed. Try again, or connect it once in Settings → Bluetooth."
         return "Your phone did not answer. Check that its Bluetooth is on and it is nearby."
 
     def info(self):
