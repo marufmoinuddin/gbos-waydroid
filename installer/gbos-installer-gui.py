@@ -187,7 +187,7 @@ class Page:
         self.on_mode = []            # callables run when the install type changes (GNOME Integration or full GBOS)
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=24, margin_bottom=24,
                            margin_start=16, margin_end=16)
-        head = Gtk.Label(label=title, xalign=0, wrap=True)
+        self.head = head = Gtk.Label(label=title, xalign=0, wrap=True)
         head.add_css_class("title-1")
         self.box.append(head)
         self.blurb = Gtk.Label(xalign=0, wrap=True, use_markup=True)
@@ -335,6 +335,8 @@ class Window(Adw.ApplicationWindow):
         self.queue = []
         self.current_page = None
         self.pages = []
+        self.after_run = []          # callables run whenever a run ends, finished or not
+        self.upgrade_state = "none"
 
         self.toasts = Adw.ToastOverlay()
         split = Adw.NavigationSplitView(min_sidebar_width=230, max_sidebar_width=280)
@@ -379,6 +381,8 @@ class Window(Adw.ApplicationWindow):
         self.steps.connect("row-selected", self.on_select)
         self.apply_mode()
         first = next((i for i, p in enumerate(self.pages) if self.in_mode(p) and not self.done_state(p)), 0)
+        if self.upgrade_state != "none":                 # a GBOS upgrade to start, finish or decide on: open there
+            first = next(i for i, p in enumerate(self.pages) if p.key == "update")
         self.steps.select_row(self.steps.get_row_at_index(first))
         self.connect("close-request", self.on_close)
 
@@ -635,6 +639,8 @@ class Window(Adw.ApplicationWindow):
             self.mark(page, "failed")
         else:                                   # a check-only run must not change the step's state
             self.mark(page, self.done_state(page))
+        for hook in self.after_run:
+            hook()
 
     def stop(self, _b):
         if self.running is not None and not self.job_cmd.root:
@@ -645,7 +651,9 @@ class Window(Adw.ApplicationWindow):
         if self.running is None:
             return False
         d = Adw.AlertDialog(heading="A step is still running",
-                            body="Closing the installer stops it. Downloads resume where they stopped; other steps can be run again.")
+                            body="This part runs as root and carries on if you close the window, but you won't see how it "
+                                 "ends. Best to leave it open until it's done." if self.job_cmd.root else
+                                 "Closing the installer stops it. Downloads resume where they stopped; other steps can be run again.")
         d.add_response("cancel", "Keep running")
         d.add_response("quit", "Quit anyway")
         d.set_response_appearance("quit", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1561,17 +1569,15 @@ class Window(Adw.ApplicationWindow):
         return p
 
     def page_update(self):
-        p = Page(self, "update", "Update",
-                 "Brings this install up to date with a newer copy of GBOS. It pulls the new version with git (as you, "
-                 "never as root), then re-runs only the steps the changed files feed: Prepare rebuilds what changed, "
-                 "the services and the GNOME extension are reinstalled, and on a full install the overlay is baked "
-                 "again. Your Android data, your phone pairing and your settings stay.\n\n"
-                 "When the phone app or the phone helper changed, the phone gets the new one too (only if it has an "
-                 "older copy): keep <b>Wireless debugging</b> on, or turn it on when asked. When the GNOME extension "
-                 "changed, it offers to log you out at the end, since GNOME loads extensions only at login.\n\n"
-                 "<b>Build and reset</b> is never run by itself (it moves Android's data aside): if an update needs "
-                 "it, it says so at the end.",
-                 "Update")
+        p = Page(self, "update", "Update", "", "Update features")
+        p.blurb.set_visible(False)
+        features = Adw.PreferencesGroup(
+            title="Features and fixes",
+            description="New features and bug fixes for what we build around GBOS: the phone link, the GNOME extension, "
+                        "the services on this PC and this installer. It doesn't move you to a new Googlebook system.\n\n"
+                        "It only redoes what changed. If your phone needs the new version too it may ask for "
+                        "<b>Wireless debugging</b>, and if the GNOME extension changed it offers to log you out at the end.")
+        p.box.insert_child_after(features, p.options)
         check = Gtk.Button(label="Check for updates")
         check.add_css_class("pill")
         p.buttons.append(check)
@@ -1635,6 +1641,7 @@ class Window(Adw.ApplicationWindow):
                 p.results.append(g3)
             p.expander.set_expanded(False)
 
+        self.upgrade_card(p)
         if not self.gnome:
             self.add_free_space(p)
         check.connect("clicked", lambda _b: self.run(p, [Cmd(argv=[sys.executable, str(INSTALLER), "update", "status",
@@ -1767,6 +1774,149 @@ class Window(Adw.ApplicationWindow):
                              on_done=steps_from_plan)], then=after_update, mark=False)
         p.run_button.connect("clicked", go)
         return p
+
+    def upgrade_card(self, p):
+        """The top of the Update page when GBOS has a new base image to move to: Upgrade GBOS, then Keep it or Go back.
+        What it shows comes from the PC's actual state (update upgrade-info), so it is right after a reopen, a reboot or
+        an upgrade that was cut off."""
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        p.box.insert_child_after(card, p.head)
+        st = {"checks": None, "inhibit": 0}
+        cli = [sys.executable, str(INSTALLER), "update"]
+
+        def ask_json(what):
+            try:
+                r = subprocess.run(cli + [what], capture_output=True, text=True, timeout=30)
+                return json.loads(r.stdout)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                return None
+
+        def confirm(heading, body, yes, go, appearance=Adw.ResponseAppearance.SUGGESTED):
+            d = Adw.AlertDialog(heading=heading, body=body)
+            d.add_response("cancel", "Cancel")
+            d.add_response("yes", yes)
+            d.set_response_appearance("yes", appearance)
+            d.set_close_response("cancel")
+            d.choose(self, None, lambda dlg, res: dlg.choose_finish(res) == "yes" and go())
+
+        def checked(out, rc):
+            try:
+                st["checks"] = json.loads(out)["checks"]
+            except (ValueError, KeyError):
+                st["checks"] = [{"name": "Check", "status": "warn", "detail": "GBOS could not be checked (exit status %d)" % rc}]
+
+        def health_cmd(wait):
+            return Cmd(argv=cli + ["health", "--wait", str(wait)], capture=True, on_done=checked,
+                       title="Check that GBOS, its network, Bluetooth and your phone are working")
+
+        def ensure_session():
+            return Cmd(script='waydroid status 2>/dev/null | grep -q "^Session:.*RUNNING" && exit 0\n'
+                              'mkdir -p "$(dirname "$1")"; setsid -f waydroid session start >"$1" 2>&1 </dev/null',
+                       args=[str(SESSION_LOG)], title="Open GBOS")
+
+        def upgrade():
+            res = ask_json("upgrade-steps")
+            if not res:
+                self.toast("Could not work out the upgrade steps: see Health check")
+                return
+            cmds = []
+            for step in res["steps"]:
+                ok = tuple(step.get("ok", [0])) + ((NEED_PHONE,) if step.get("kind") == "phone" else ())
+                cmds.append(Cmd(argv=step["argv"], root=bool(step.get("root")), title=step["title"], ok=ok))
+                if step["id"] == "upgrade":
+                    cmds.append(ensure_session())
+            cmds.append(health_cmd(240))
+            st["checks"] = None
+            st["inhibit"] = self.get_application().inhibit(
+                self, Gtk.ApplicationInhibitFlags.SUSPEND | Gtk.ApplicationInhibitFlags.IDLE, "GBOS is being upgraded")
+            self.run(p, cmds, mark=False)
+            refresh(running=True)
+
+        def image_cmd(verb, title):
+            return Cmd(argv=["bash", "-c", 'cd "$1" && ./gbos-image.sh "$2"', "gbos", self.W, verb], root=True, title=title)
+
+        def go_back():
+            confirm("Go back to the previous GBOS?",
+                    "GBOS will close and return to exactly how it was before the upgrade. What you did in GBOS since "
+                    "then is set aside.", "Go back",
+                    lambda: self.run(p, [self.session_stop(), image_cmd("rollback", "Put the previous GBOS back"),
+                                         ensure_session()], mark=False),
+                    Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def keep():
+            confirm("Keep the new GBOS?",
+                    "This deletes the saved copy of your previous GBOS and frees its space. You won't be able to go back.",
+                    "Keep it", lambda: self.run(p, [image_cmd("keep", "Delete the saved previous GBOS")], mark=False))
+
+        def button(box, label, fn, css=None):
+            b = Gtk.Button(label=label)
+            b.add_css_class("pill")
+            if css:
+                b.add_css_class(css)
+            b.connect("clicked", lambda _b: fn())
+            box.append(b)
+
+        def refresh(running=False):
+            while (c := card.get_first_child()) is not None:
+                card.remove(c)
+            info = None if self.gnome else ask_json("upgrade-info")
+            state = (info or {}).get("state", "none")
+            self.upgrade_state = state
+            card.set_visible(state != "none")
+            if state == "none":
+                return
+            g = Adw.PreferencesGroup()
+            row = Gtk.Box(spacing=8, halign=Gtk.Align.START)
+            if running or state == "running":
+                g.set_title("Upgrading GBOS")
+                g.set_description("Leave this window open and the PC plugged in. If it gets cut off anyway, this page "
+                                  "will offer to finish it.")
+                if not running:
+                    button(row, "Check again", refresh)
+            elif state == "available":
+                g.set_title("GBOS System Update")
+                g.set_description("A newer Googlebook system is ready for this PC. Your accounts, apps and data stay, and if you "
+                                  "don't like it you can go back.")
+                g.add(status_row("Download", "about %s, less if you already have it" % human_size(info["download"]), "info"))
+                if info["free"] < 30e9:
+                    g.add(status_row("Disk space may be tight", "%s free. Your current GBOS is saved until you decide to "
+                                     "keep the new one, so this needs room for both." % human_size(info["free"]), "warn"))
+                button(row, "Upgrade GBOS", lambda: confirm(
+                    "Upgrade GBOS?",
+                    "GBOS closes for a few minutes while it's replaced, and you'll be asked for your password once the "
+                    "download is done. Keep the PC plugged in.", "Upgrade", upgrade), "suggested-action")
+            elif state == "interrupted":
+                g.set_title("The upgrade didn't finish")
+                g.set_description("Your previous GBOS is still saved. You can finish the upgrade, or go back to how it was.")
+                button(row, "Finish the upgrade", upgrade, "suggested-action")
+                button(row, "Go back", go_back)
+            elif state == "going-back":
+                g.set_title("Going back didn't finish")
+                g.set_description("Your previous GBOS is still saved. Press Go back and it picks up from there.")
+                button(row, "Go back", go_back, "suggested-action")
+            elif state == "decide":
+                g.set_title("GBOS was upgraded")
+                g.set_description("Try it for a while. Keep it once you're happy with it, or go back to exactly how it was.")
+                for c in st["checks"] or []:
+                    g.add(status_row(c["name"], c["detail"], c["status"]))
+                button(row, "Keep it", keep, "suggested-action")
+                button(row, "Go back", go_back)
+                button(row, "Check again" if st["checks"] else "Check that it works",
+                       lambda: self.run(p, [ensure_session(), health_cmd(60)], mark=False))
+            card.append(g)
+            card.append(row)
+            row.set_sensitive(self.running is None)
+
+        def ended():
+            if st["inhibit"]:
+                self.get_application().uninhibit(st["inhibit"])
+                st["inhibit"] = 0
+            refresh()
+
+        self.after_run.append(ended)
+        p.on_mode.append(lambda _gn: refresh())
+        p.widget.connect("map", lambda _w: self.running is None and refresh())
+        refresh()
 
     def page_uninstall(self):
         p = Page(self, "uninstall", "Uninstall",

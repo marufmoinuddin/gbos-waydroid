@@ -198,7 +198,7 @@ something seems off. **Start GBOS** opens it.
 
 ## Update
 
-Brings the install up to date with a newer version: **Check for updates** shows what changed, **Update** pulls it with
+Brings the install up to date with a newer version: **Check for updates** shows what changed, **Update features** pulls it with
 git (as you, never as root) and re-runs only the steps the changed files feed. Your Android data, the phone pairing and
 your settings stay. When GBOS Cast or the phone helper changed, the phone gets the new one (keep Wireless debugging on,
 or turn it on when asked). When the GNOME extension changed, it offers to log you out at the end. **Build and reset**

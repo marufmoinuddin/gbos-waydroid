@@ -7,6 +7,9 @@
     gbos-install.py update apply           run those steps, then record this version as installed
     gbos-install.py update record          record this version as installed (the installer does this after Host services)
     gbos-install.py update phone [--app-changed]   bring GBOS Cast and the phone helper up to this PC's build, if older
+    gbos-install.py update upgrade-info   (JSON) whether GBOS has a new base image to move to, or an upgrade to finish or decide on
+    gbos-install.py update upgrade-steps  (JSON) the steps of that move, for the installer to run
+    gbos-install.py update health [--wait N]   (JSON) whether GBOS is up, on the network, on real Bluetooth, linked to the phone
 
 The work happens in the same steps a fresh install runs, so an update is a re-run of only the steps the changed files
 feed: Prepare rebuilds what changed (it skips what is up to date), Host services reinstalls the scripts and restarts the
@@ -15,6 +18,10 @@ overlay is baked again. When the phone app (GBOS Cast) or the phone helper chang
 over Wireless debugging, but only if the phone really has an older copy; with Wireless debugging off it asks for it
 (the GUI offers Try again) instead of failing the update, and a skipped phone update stays pending for the next one.
 Build and reset is never run by itself (it moves Android's data aside): it is listed as a thing to do by hand.
+
+A new base image (sources.lock pins another Googlebook build than the installed system image is from) is not part of an
+Update either. Update brings the installer and the host services, and the installer's Update page then offers the move as
+its own step: download, Prepare, `gbos-image.sh upgrade`, a health check, and Keep it or Go back.
 
 The installed version is kept in ~/.config/gbos/installed.json. An install from before the updater has no record: its
 first update runs every step that applies to the install type.
@@ -246,14 +253,165 @@ def installed_anything():
                 os.path.exists("/var/lib/waydroid/overlay/system/bin/input-bridge"))
 
 
-def base_image_differs(image="/etc/waydroid-extra/images/system.img"):
-    """True when the installed system image is from another Google build than sources.lock pins. The overlay holds
-    patched files from that build, so it must not be baked until the image has been upgraded too."""
+INSTALLED_IMAGE = "/etc/waydroid-extra/images/system.img"
+UNMARKED_BASE = "3c4dc7f636f29a1207e71d001fd2864aa20ce8354faecd2ef1ae47582b977f6c"   # images from before the .base mark
+
+
+def _recovery_pin(text):
+    """(size in bytes, sha256) of the Googlebook recovery image that a sources.lock pins, or None."""
+    m = re.search(r"^googlebook_recovery\s*\|[^|]*\|\s*(\d+)\s*\|\s*([0-9a-f]{64})", text, re.M)
+    return (int(m.group(1)), m.group(2)) if m else None
+
+
+def base_image_differs(image=INSTALLED_IMAGE, ref=None):
+    """True when the installed system image is from another Google build than sources.lock pins (this copy's, or the
+    one at git `ref`). The overlay holds patched files from that build, so it must not be baked until the image has
+    been upgraded too."""
     if not os.path.exists(image):
         return False
-    pin = re.search(r"^googlebook_recovery\s*\|[^|]*\|[^|]*\|\s*([0-9a-f]{64})", _read("sources.lock"), re.M)
-    have = _read(image + ".base").strip() or "3c4dc7f636f29a1207e71d001fd2864aa20ce8354faecd2ef1ae47582b977f6c"
-    return bool(pin) and have != pin.group(1)
+    text = _read("sources.lock")
+    if ref:
+        try:
+            text = git("show", "%s:sources.lock" % ref)
+        except RuntimeError:
+            pass
+    pin = _recovery_pin(text)
+    have = _read(image + ".base").strip() or UNMARKED_BASE
+    return bool(pin) and have != pin[1]
+
+
+NEW_BASE = ("A new version of GBOS itself is ready for this PC. Close this window, open GBOS Experience again and press "
+            "Upgrade GBOS on the Update page. Nothing about GBOS changes until you do.")
+UPGRADE_STATE = "/var/lib/gbos-upgrade.state"           # both written by recipe/gbos-image.sh, as root
+UPGRADE_SAVED = "/var/lib/gbos-previous"
+
+
+def upgrade_info():
+    """{"state": ...}: none, available (a newer base to move to), interrupted (an upgrade was cut off: finish it or go
+    back), going-back (a rollback was cut off), decide (upgraded, the previous GBOS still saved: keep or go back)."""
+    cfg = config()
+    state = "none"
+    if cfg["mode"] == "full":
+        saved = os.path.isdir(UPGRADE_SAVED)
+        where = _read(UPGRADE_STATE).strip()
+        if saved and where == "rolling-back":
+            state = "going-back"
+        elif saved and where == "upgrading":
+            state = "interrupted"
+        elif saved:
+            state = "decide"
+        elif base_image_differs():
+            state = "available"
+        if _out(["pgrep", "-f", r"gbos-image\.sh (upgrade|rollback)"]).strip():
+            state = "running"                   # also after the window that started it was closed
+    res = {"schema": 1, "state": state, "work": cfg["work"]}
+    if state in ("available", "interrupted"):
+        pin = _recovery_pin(_read("sources.lock"))
+        res["download"] = pin[0] if pin else 0
+        probe = cfg["work"]
+        while probe and not os.path.exists(probe):
+            probe = os.path.dirname(probe)
+        res["free"] = shutil.disk_usage(probe or "/").free
+    return res
+
+
+def upgrade_steps():
+    """What Upgrade GBOS runs, in order. Every step can be run again, so a cut-off upgrade finishes with the same list."""
+    cfg = config()
+    W, D = cfg["work"], cfg["downloads"]
+    me = [sys.executable, os.path.join(HERE, "gbos-install.py")]
+    prebuilt = cfg["source"] == "prebuilt"
+    steps = [{"id": "fetch", "title": "Download the new GBOS",
+              "argv": me + ["fetch", "--downloads", D] + ([] if prebuilt else ["--with-ndk"])}]
+    url = release_url()
+    if prebuilt and url and prebuilt_missing(os.path.join(D, "prebuilt")):
+        steps.append({"id": "prebuilt", "title": "Download the prebuilt binaries",
+                      "argv": me + ["fetch-prebuilt", "--url", url, "--dest", os.path.join(D, "prebuilt")]})
+    argv = me + ["prepare", "--downloads", D, "--work", W]
+    argv += ["--prebuilt", os.path.join(D, "prebuilt")] if prebuilt else ["--ndk", "auto"]
+    if cfg["phone_hub"]:
+        argv.append("--phone-hub")
+    steps.append({"id": "prepare", "title": "Prepare it for this PC", "argv": argv})
+    steps.append({"id": "upgrade", "title": "Save the current GBOS, install the new one and start it", "root": True,
+                  "ok": [0, 3],                 # 3: all in place, GBOS was slow to come up; the health check waits more
+                  "argv": ["bash", "-c", 'cd "$1" && BOOT_WAIT=600 ./gbos-image.sh upgrade', "upgrade", W]})
+    if cfg["phone_hub"] and phonehub_installed():
+        steps.append({"id": "phonehub", "title": "Update the phone-link services",
+                      "argv": [os.path.join(ROOT, "host", "install-host.sh"), "phonehub", "--work", W]})
+        steps.append({"id": "phone", "kind": "phone", "title": "Update the phone (only what is older)",
+                      "argv": me + ["update", "phone"]})
+    return {"schema": 1, "steps": steps}
+
+
+def _out(argv, timeout=10):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def health(wait):
+    """Polls until everything this PC has is working, or `wait` seconds have passed. "It booted" is not enough: an
+    upgraded GBOS can boot with no LAN interface, a simulated Bluetooth radio and no phone."""
+    m = re.search(r"^IP address:\s*([0-9.]+)", _out(["waydroid", "status"]), re.M)
+    serial = "%s:5555" % (m.group(1) if m else "192.168.240.112")
+
+    def sh(cmd):
+        return _out(["adb", "-s", serial, "shell", cmd])
+
+    def started():
+        _out(["adb", "connect", serial])
+        if sh("getprop sys.boot_completed").strip() == "1":
+            return "ok", "Android has started"
+        return "fail", "GBOS has not finished starting"
+
+    def lan():
+        if "inet " in sh("ip -4 addr show dev eth1 2>/dev/null"):
+            return "ok", "GBOS is on your network"
+        return "fail", "GBOS is not on your network, so it cannot find your phone (gb-lan on this PC sets that up)"
+
+    def bluetooth():
+        ps = sh("ps -A -o ARGS")
+        if "com.gbos.bthal.Main" in ps:
+            return "ok", "GBOS is using this PC's Bluetooth"
+        if "service.sim" in ps:
+            return "fail", "GBOS is using a simulated Bluetooth radio. Shut GBOS down and open it again."
+        return "fail", "Bluetooth has not started in GBOS"
+
+    def phone_link():
+        path = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "gbos", "gb-cds-state")
+        f = _read(path).split()
+        fresh = len(f) == 2 and f[1].isdigit() and time.time() - int(f[1]) < 120
+        if fresh and f[0] == "connected":
+            return "ok", "Connected to your phone"
+        return "warn", "Not connected to your phone yet. It can take a few minutes, with the phone nearby on the same Wi-Fi."
+
+    parts = system_parts()
+    checks = [("GBOS", started)]
+    if "lan" in parts:
+        checks.append(("Network", lan))
+    if "bt" in parts:
+        checks.append(("Bluetooth", bluetooth))
+    if phonehub_installed() and config()["phone_hub"]:
+        checks.append(("Phone", phone_link))
+    if not shutil.which("adb"):
+        return {"schema": 1, "checks": [{"name": "GBOS", "status": "warn",
+                                         "detail": "adb is not installed, so GBOS could not be checked from here"}]}
+    deadline = time.time() + wait
+    res = {}
+    while True:
+        for name, fn in checks:
+            if res.get(name, ("",))[0] == "ok":
+                continue
+            up = res.get("GBOS", ("",))[0] == "ok"
+            res[name] = fn() if name == "GBOS" or up else ("fail", "not checked: GBOS has not finished starting")
+        if all(res[n][0] == "ok" for n, _ in checks) or time.time() >= deadline:
+            break
+        sys.stderr.write("waiting for: %s\n" % ", ".join(n for n, _ in checks if res[n][0] != "ok"))
+        sys.stderr.flush()
+        time.sleep(5)
+    return {"schema": 1, "checks": [{"name": n, "status": res[n][0], "detail": res[n][1]} for n, _ in checks]}
 
 
 def build_plan(base, head):
@@ -263,6 +421,8 @@ def build_plan(base, head):
         return {"steps": [], "manual": [], "notes": [NOT_INSTALLED], "everything": False, "files": 0,
                 "mode": cfg["mode"], "not_installed": True}
     gnome = cfg["mode"] == "gnome"
+    # with a new base image waiting, nothing here may download it, prepare for it or bake for it: that is Upgrade GBOS
+    new_base = not gnome and base_image_differs(ref=head)
     W, D = cfg["work"], cfg["downloads"]
     files = changed_files(base, head)
     everything = files is None
@@ -288,14 +448,14 @@ def build_plan(base, head):
     # the installer points somewhere else, and fetching there starts every download over (FOUND 2026-12-07: a 7 GB
     # image started downloading into an empty default folder while the real inputs sat in another one).
     have_inputs = os.path.isdir(D) and any(f.endswith(".verified") for f in os.listdir(D))
-    if not have_inputs and (touched("sources.lock") or touched("prebuilt.sha256")):
+    if not have_inputs and not new_base and (touched("sources.lock") or touched("prebuilt.sha256")):
         manual.append("The downloads folder %s holds none of the earlier downloads, so nothing was downloaded. If the "
                       "installer points at the wrong folder, set the right one on the Download step; otherwise run "
                       "Download." % D)
-    if have_inputs and touched("sources.lock"):
+    if have_inputs and not new_base and touched("sources.lock"):
         steps.append({"id": "fetch", "title": "Download new pinned inputs",
                       "argv": me + ["fetch", "--downloads", D] + (["--gnome"] if gnome else [])})
-    if have_inputs and not gnome and cfg["source"] == "prebuilt" and (touched("prebuilt.sha256") or
+    if have_inputs and not gnome and not new_base and cfg["source"] == "prebuilt" and (touched("prebuilt.sha256") or
                                                                        prebuilt_missing(os.path.join(D, "prebuilt"))):
         url = release_url()
         if url:
@@ -305,11 +465,11 @@ def build_plan(base, head):
             manual.append("The prebuilt binaries changed, and this clone has no GitHub origin to fetch them from: run "
                           "the Download step.")
     phone_side = gnome or cfg["phone_hub"]
-    stale = stale_phone_builds(W) if phone_side else []
+    stale = stale_phone_builds(W) if phone_side and not new_base else []
     # native/ is compiled here only with the NDK; a prebuilt install gets those binaries from a release (prebuilt.sha256)
     native_here = not gnome and cfg["source"] != "prebuilt" and touched("native/")
-    if stale or native_here or touched("android/", "recipe/", "assets/", "sources.lock", "prebuilt.sha256",
-                                       "installer/gbos-install.py"):
+    if not new_base and (stale or native_here or touched("android/", "recipe/", "assets/", "sources.lock",
+                                                        "prebuilt.sha256", "installer/gbos-install.py")):
         argv = me + ["prepare", "--downloads", D, "--work", W]
         if gnome:
             argv.append("--gnome")
@@ -333,7 +493,9 @@ def build_plan(base, head):
 
     # 3. the overlay (full GBOS only)
     image_changed = []
-    if not gnome:
+    if new_base:
+        manual.append(NEW_BASE)
+    elif not gnome:
         # new Android binaries (native/ built here, or a release's prebuilt ones) only reach GBOS through the bake
         bake = everything or "recipe/gbos-overlay.sh" in files or native_here or "prebuilt.sha256" in files
         for f in files:
@@ -344,11 +506,6 @@ def build_plan(base, head):
                     bake = True
                 elif feeds(f, image_sh):
                     image_changed.append(f)
-        if base_image_differs():
-            bake = False
-            manual.append("This version uses a newer base image for GBOS. After Prepare has finished, move to it in a "
-                          "terminal (your accounts, apps and data stay, and it can be undone):  cd %s && sudo "
-                          "./gbos-image.sh upgrade" % shlex.quote(W))
         if bake:
             steps.append({"id": "session_stop", "title": "Stop the GBOS session", "kind": "session_stop",
                           "argv": ["waydroid", "session", "stop"]})
@@ -380,7 +537,7 @@ def build_plan(base, head):
 
     # 5. the phone (after Prepare built the app and the services installed the new helper)
     app_changed = touched("android/gbcast_app/") or "gbcast_app" in stale
-    if app_changed or touched("android/touch_injector/") or stale or os.path.exists(PHONE_PENDING):
+    if not new_base and (app_changed or touched("android/touch_injector/") or stale or os.path.exists(PHONE_PENDING)):
         steps.append({"id": "phone", "kind": "phone", "title": "Update the phone (only what is older)",
                       "argv": me + ["update", "phone"] + (["--app-changed"] if app_changed else [])})
     if touched("installer/"):
@@ -663,6 +820,16 @@ def main(argv):
             return apply()
         if action == "phone":
             return phone("--app-changed" in argv)
+        if action == "upgrade-info":
+            print(json.dumps(upgrade_info()))
+            return 0
+        if action == "upgrade-steps":
+            print(json.dumps(upgrade_steps()))
+            return 0
+        if action == "health":
+            wait = int(argv[argv.index("--wait") + 1]) if "--wait" in argv[:-1] else 0
+            print(json.dumps(health(wait), indent=2))
+            return 0
         if action == "record":
             say("recorded %s as installed" % record()[:12])
             return 0
@@ -672,7 +839,7 @@ def main(argv):
                 return rc
             # the pull may have brought a new updater: let the new code plan and apply
             os.execv(sys.executable, [sys.executable, os.path.join(HERE, "gbos-install.py"), "update", "apply"])
-        say("unknown update action %r (status, pull, plan, apply, record, phone)" % action)
+        say("unknown update action %r (status, pull, plan, apply, record, phone, upgrade-info, upgrade-steps, health)" % action)
         return 2
     except RuntimeError as e:
         say(str(e))

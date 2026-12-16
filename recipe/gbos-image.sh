@@ -23,7 +23,20 @@ esac
 # --- in-place base upgrade: begin
 IMAGES=/etc/waydroid-extra/images
 WD=/var/lib/waydroid
-PREV=/var/lib/gbos-previous                  # the GBOS from before UPGRADE=1, until ROLLBACK=1 or ACCEPT=1
+PREV=/var/lib/gbos-previous                  # the GBOS from before an upgrade, until rollback or keep
+STATE=/var/lib/gbos-upgrade.state            # where an upgrade is (upgrading, upgraded, rolling-back), for a run that gets cut off
+[ -z "${UPGRADE:-}${ROLLBACK:-}${ACCEPT:-}" ] || trap '' PIPE   # a closed installer window must not kill this halfway
+
+state() { cat "$STATE" 2>/dev/null; }
+set_state() { printf '%s\n' "$1" > "$STATE.new" && chmod 644 "$STATE.new" && mv -f "$STATE.new" "$STATE"; }
+clear_state() { rm -f "$STATE"; }
+# The saved GBOS stops being one in a single rename, so a cut-off delete can never leave a half of it to roll back to.
+drop_saved() {
+  rm -rf "$PREV.done"
+  mv "$PREV" "$PREV.done" || return 1
+  clear_state
+  rm -rf "$PREV.done"
+}
 DATA="$(getent passwd "$U" | cut -d: -f6)/.local/share/waydroid/data"
 
 confirm() {                                  # confirm WORD: go on only if it is typed (or GBOS_YES=1)
@@ -68,7 +81,7 @@ save_current() {
     && { [ ! -d "$WD/overlay" ] || cp -a "$WD/overlay" "$PREV.partial/overlay"; } \
     && { [ ! -d "$WD/overlay_rw" ] || cp -a "$WD/overlay_rw" "$PREV.partial/overlay_rw"; } \
     && { [ ! -d "$DATA" ] || cp -a "$DATA" "$PREV.partial/data"; } \
-    && mv "$PREV.partial" "$PREV"; } || { rm -rf "$PREV.partial"; echo "Saving failed. Nothing was changed."; exit 1; }
+    && set_state upgrading && mv "$PREV.partial" "$PREV"; } || { rm -rf "$PREV.partial"; clear_state; echo "Saving failed. Nothing was changed."; exit 1; }
 }
 
 rollback() {
@@ -77,6 +90,7 @@ rollback() {
   echo "Anything done inside GBOS since the upgrade is set aside, not kept in use."
   confirm rollback
   stop_gbos
+  set_state rolling-back || exit 1
   local stamp; stamp="$(date +%Y%m%d-%H%M%S)"
   cp -a "$PREV/system.img" "$IMAGES/system.img.new" && mv -f "$IMAGES/system.img.new" "$IMAGES/system.img" \
     || { echo "could not put the system image back"; exit 1; }
@@ -92,7 +106,7 @@ rollback() {
     cp -a "$PREV/data" "$DATA" || { echo "could not put the Android data back; the saved copy is still in $PREV"; exit 1; }
     echo "the Android data from the upgraded GBOS is at $DATA.failed-upgrade-$stamp"
   fi
-  rm -rf "$PREV"
+  drop_saved || { echo "The previous GBOS is back, but its saved copy could not be cleared ($PREV)."; exit 1; }
   systemctl start waydroid-container
   echo "== done. The previous GBOS is back; open it as usual."
 }
@@ -100,14 +114,22 @@ rollback() {
 if [ -n "${ROLLBACK:-}" ]; then rollback; exit 0; fi
 if [ -n "${ACCEPT:-}" ]; then
   [ -d "$PREV" ] || { echo "There is no saved GBOS to delete."; exit 0; }
+  case "$(state)" in
+    upgrading)    echo "The upgrade has not finished. Finish it (sudo ./gbos-image.sh upgrade) or go back (rollback) first."; exit 1 ;;
+    rolling-back) echo "Going back has not finished. Run  sudo ./gbos-image.sh rollback  again first."; exit 1 ;;
+  esac
   echo "This deletes the saved GBOS from before the upgrade. rollback will not work afterwards."
   confirm delete
-  rm -rf "$PREV" && echo "deleted."
+  drop_saved && echo "deleted."
   exit 0
 fi
 if [ -n "${UPGRADE:-}" ]; then
   [ -f "$IMAGES/system.img" ] || { echo "No GBOS is installed here, so there is nothing to upgrade: run  sudo ./gbos-image.sh"; exit 1; }
-  if [ -e "$PREV" ]; then
+  RESUME=""
+  if [ -e "$PREV" ] && [ "$(state)" = upgrading ]; then
+    RESUME=1
+    echo "== an earlier upgrade did not finish: picking it up (the GBOS from before it is still saved)"
+  elif [ -e "$PREV" ]; then
     echo "A GBOS from before an earlier upgrade is still saved. Keep or drop that one first:"
     echo "    sudo ./gbos-image.sh rollback   go back to it"
     echo "    sudo ./gbos-image.sh keep       keep what is installed now"
@@ -278,7 +300,7 @@ if [ -n "${UPGRADE:-}" ]; then
   # build first, while GBOS is untouched: a build that fails changes nothing
   ./build-system-img.sh || { echo "building the image failed. Nothing was changed."; exit 1; }
   stop_gbos
-  save_current
+  [ -n "$RESUME" ] || save_current          # resuming: what is installed now is half new, the saved copy is the good one
   { cp system.img "$IMAGES/system.img.new" && mv -f "$IMAGES/system.img.new" "$IMAGES/system.img"; } \
     || { echo "could not install the new image. To be safe:  sudo ./gbos-image.sh rollback"; exit 1; }
   mark_base
@@ -566,8 +588,9 @@ chown -R "$U" "$LOGS"
 if [ -z "$booted" ]; then
   echo "== GBOS had not finished starting after ${took} seconds. Logs of the attempt: $LOGS"
   if [ -n "${UPGRADE:-}" ]; then
+    set_state upgraded
     echo "   To put the previous GBOS back:  sudo ./gbos-image.sh rollback"
-    exit 1
+    exit 3                                  # everything is in place, GBOS just was not up in time
   fi
   [ -z "${NOBUILD:-}" ] || exit 1
   # a new install is not finished yet: the overlay comes next, and the first start can be slow
@@ -576,6 +599,7 @@ if [ -z "$booted" ]; then
 fi
 echo "== GBOS is up (${took} seconds)"
 if [ -n "${UPGRADE:-}" ]; then
+  set_state upgraded
   echo "   Try it out. When you know:"
   echo "     sudo ./gbos-image.sh keep       it's good; deletes the saved previous GBOS"
   echo "     sudo ./gbos-image.sh rollback   it's not; puts the previous GBOS back"

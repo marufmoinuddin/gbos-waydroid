@@ -349,16 +349,19 @@ What it does, if you would rather do it by hand:
   notification bridge, and the new phone helper), then the installer's **Set up your phone** step (or
   `gb-phone-setup.sh`) to update GBOS Cast on the phone, then **Re-arm touch forwarding** in GBOS Cast once so the phone
   runs the new helper.
-* **A newer base image** (Google publishes a new Googlebook recovery image, and `sources.lock` moves to it): run
-  Download and Prepare as usual, then in the work folder:
+* **A newer base image** (Google publishes a new Googlebook recovery image, and `sources.lock` moves to it): Update
+  brings the new installer and leaves GBOS itself alone. Close and reopen the installer, and the Update page shows
+  **Upgrade GBOS**. That downloads and prepares the new image, saves your current GBOS, installs the new one, starts it
+  and checks that it works. Accounts, apps and data stay. Afterwards the page offers **Keep it** (deletes the saved copy)
+  or **Go back** (everything as it was). If the upgrade is cut off, the page offers to finish it or go back.
+
+  The same from a terminal, after Download and Prepare, in the work folder:
 
   ```sh
-  sudo ./gbos-image.sh upgrade    # new system image; accounts, apps and data stay; the current GBOS is saved first
-  sudo ./gbos-image.sh rollback   # if it's no good: everything back as it was
-  sudo ./gbos-image.sh keep       # if it's good: delete the saved copy
+  sudo ./gbos-image.sh upgrade    # running it again finishes an upgrade that was cut off
+  sudo ./gbos-image.sh rollback
+  sudo ./gbos-image.sh keep
   ```
-
-  Update won't bake the overlay until this is done, because parts of the overlay are patched from the base image.
 
 * **Updating from v0.4.0-pre or earlier** (before the link was encrypted) needs all of those, in that order, plus a
   restart of the PC's Phone Hub services (or log out and in): the old and new sides do not talk to each other, and the
