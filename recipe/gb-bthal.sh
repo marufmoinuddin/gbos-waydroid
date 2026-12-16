@@ -6,7 +6,14 @@
 # helper. A bare port probe never touches the host adapter (the helper only takes it after a hello frame).
 HOST=192.168.240.1
 PORT=6611
-for i in $(seq 1 100); do                      # up to ~20 s (0.2s poll): start bthal as soon as eth0 is up so Bluetooth doesn't abort
+# init starts this service in the first seconds of the boot, but eth0 only gets its address once system_server is up. On a slow
+# boot (the first one after an upgrade, or system_server restarting) that takes minutes, and until then the helper cannot be
+# reached however long we probe: wait for the address first, and only then start the 20 s the helper gets to answer.
+w=0
+while [ $w -lt 600 ] && ! ip -4 addr show dev eth0 2>/dev/null | grep -q "inet "; do
+    sleep 1; w=$((w + 1))
+done
+for i in $(seq 1 100); do                      # up to ~20 s (0.2s poll), so bthal starts as soon as the helper answers
     if toybox nc -w 1 $HOST $PORT </dev/null >/dev/null 2>&1; then
         CLASSPATH=/system/etc/bthal.apk:/system/framework/android.hidl.base-V1.0-java.jar:/system/framework/android.hidl.manager-V1.0-java.jar \
             exec app_process /system/bin com.gbos.bthal.Main $HOST $PORT
