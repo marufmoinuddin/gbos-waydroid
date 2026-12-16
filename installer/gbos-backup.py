@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gbos-backup: back up and restore a GBOS / Waydroid install, so that `try.sh` (which resets Waydroid) can be undone.
+"""gbos-backup: back up and restore a GBOS / Waydroid install, so that `gbos-image.sh` (which resets Waydroid) can be undone.
 
     sudo gbos-backup.py backup  --out DIR [--with overlay,images,data] [--user NAME]
     sudo gbos-backup.py restore BACKUP [--tiers config,data] [--no-verify]
@@ -9,9 +9,9 @@
 A backup is a folder holding one archive per tier and a manifest with sha256 checksums:
 
     config   always, ~100 KB   Waydroid's container config and properties, the host rules/units/daemons GBOS installed
-    overlay  --with overlay    /var/lib/waydroid/overlay and overlay_rw (rebuilt by bake-apps.sh, but overlay_rw is runtime state)
-    images   --with images     the system.img / vendor.img that try.sh built (several GB; rebuildable with the installer)
-    data     --with data       Android's /data: accounts, apps and their data (the part try.sh destroys; several GB)
+    overlay  --with overlay    /var/lib/waydroid/overlay and overlay_rw (rebuilt by gbos-overlay.sh, but overlay_rw is runtime state)
+    images   --with images     the system.img / vendor.img that gbos-image.sh built (several GB; rebuildable with the installer)
+    data     --with data       Android's /data: accounts, apps and their data (the part gbos-image.sh destroys; several GB)
 
 Restore never deletes anything: files and folders it replaces are moved aside to a `.pre-restore-<time>` name next to
 them. Waydroid must be stopped for restore, and for backing up overlay, images or data (a running Android is writing

@@ -13,7 +13,7 @@ It is slow. This is a proof that it can be done, not a recommendation.
 | Container goes RUNNING then STOPPED in a second, nothing on screen | the image uses GFNI, VAES, VPCLMULQDQ, AVX-VNNI and SHA-NI unconditionally; the CPU has none | [`kernel/gbos-vexemu.py`](../kernel/README.md): emulates them on the invalid-opcode trap | no (module) |
 | Android has no working network | the kernel lacks the legacy iptables tables Android's `netd` uses | [`kernel/gbos-netfilter-legacy.py`](../kernel/README.md) | no (modules, one reboot) |
 | Boot stops at the boot animation; `odsign` aborts in a loop | binder cannot fetch a security context on an AppArmor-only kernel | [`kernel/gbos-secctx.py`](../kernel/README.md) (or the AppArmor patch) | no (module) |
-| Desktop is a bare wallpaper, no shelf, "Owner" user | the old stock-Waydroid `/data` was reused | `recipe/try.sh` now moves it aside ([fix 25](FIX-CATALOG.md)) | no |
+| Desktop is a bare wallpaper, no shelf, "Owner" user | the old stock-Waydroid `/data` was reused | `recipe/gbos-image.sh` now moves it aside ([fix 25](FIX-CATALOG.md)) | no |
 | Touches ignored or offset | the input bridge assumed a 1920x1080 panel | the bridge now follows the live display size ([HARDWARE](HARDWARE.md)) | no |
 | Google sign-in: Next does nothing | the sign-in injector ran Google's main script a second time because the page is slow to start here | longer grace period for every script ([fix 26](FIX-CATALOG.md)) | no |
 
@@ -31,7 +31,7 @@ The two kernel features that are not modules (binder, AppArmor) were already in 
    kernel/gbos-vexemu.py           build --tree TREE --out OUT2 && sudo kernel/gbos-vexemu.py install --out OUT2
    kernel/gbos-secctx.py           build --tree TREE --out OUT3 && sudo kernel/gbos-secctx.py install --out OUT3
    ```
-3. `recipe/try.sh` (it asks before changing anything and moves any previous Waydroid data aside, never deleting it).
+3. `recipe/gbos-image.sh` (it asks before changing anything and moves any previous Waydroid data aside, never deleting it).
 4. **Be patient on the first boot.** About 10 minutes here: the screen is black while Android verifies every preinstalled
    app and compiles them, and every emulated instruction in that work costs a kernel trap. Later boots are faster.
 5. With a bridge older than December 2026 only (a current one follows the display size itself): set the touch range once, from the display

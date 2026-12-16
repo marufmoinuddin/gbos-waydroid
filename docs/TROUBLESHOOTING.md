@@ -31,14 +31,14 @@ the Cross-device link, and prints the fix next to everything it flags. Exit stat
 | Boots, then everything restarts a few minutes in | a crash in `system_server` or the hardware composer | read `waydroid log` and `adb logcat -b crash`. The known causes are patched by the recipe; if you see a new one, the build is probably not the supported one |
 | Hybrid GPU stopped working | same cause, for the optional GPU mode | `sudo gpu/gbos-gpu apply` |
 | `waydroid session start` succeeds but no window ever appears; the container is RUNNING then STOPPED within a second; `logcat` is empty | the CPU lacks instruction sets the image's first process uses (SIGILL) | `grep -o -w -E 'gfni\|vaes\|vpclmulqdq\|avx_vnni\|sha_ni' /proc/cpuinfo \| sort -u` must list all five; `gbos-install.py check` says so. No fix on the host side: see [HARDWARE](HARDWARE.md#what-gbos-needs-from-the-pc) |
-| The first boot after `try.sh` shows VINTF errors like `Unrecognized manifest.version 9.0`, or runs Android 13 | Waydroid initialised from the OLD images in `/var/lib/waydroid/images`: `waydroid init` was run without `-i` | fixed in `try.sh` (it passes `-i /etc/waydroid-extra/images`); check `grep images_path /var/lib/waydroid/waydroid.cfg` |
+| The first boot after `gbos-image.sh` shows VINTF errors like `Unrecognized manifest.version 9.0`, or runs Android 13 | Waydroid initialised from the OLD images in `/var/lib/waydroid/images`: `waydroid init` was run without `-i` | fixed in `gbos-image.sh` (it passes `-i /etc/waydroid-extra/images`); check `grep images_path /var/lib/waydroid/waydroid.cfg` |
 
 ## Sign-in, Play Store, storage
 
 | Symptom | Fix |
 |---|---|
 | The Google sign-in page never loads | the Google-signed WebView does not work in this container; the recipe replaces it with an upstream Chromium WebView. Check `adb shell dumpsys webviewupdate` (provider should be `com.android.webview`) and `adb shell pm path com.google.android.webview` (should print nothing). If an old data copy is listed: `adb shell pm uninstall com.google.android.webview` |
-| Play Store error 1047, or Settings, Storage crashes | the vendor manifest still declares a 32-bit codec service that cannot run, which stalls storage setup. `sudo ./bake-apps.sh` installs the corrected manifest and the storage fix |
+| Play Store error 1047, or Settings, Storage crashes | the vendor manifest still declares a 32-bit codec service that cannot run, which stalls storage setup. `sudo ./gbos-overlay.sh` installs the corrected manifest and the storage fix |
 | An app that needs the camera or a sensor crashes | the container has none of the hardware; not a bug |
 
 ## Network
@@ -90,7 +90,7 @@ the Cross-device link, the cast session and the listening ports in one screen.
 | Picture works, clicks do nothing | the phone-side gesture agent died (the phone rebooted) | press *Re-arm* in the phone app (wireless debugging on), or restart the cast |
 | Everything stalls while a host job runs | memory pressure: Android's killer removes Play services and the cast app | stop heavy host jobs while casting; see Memory below |
 | Sound from the phone is missing | `gb-audio` not running, or the phone app's audio is off | `systemctl --user status gb-audio` (port 8101) |
-| Cross-device connects, then drops every minute or two (the keeper logs `link is DOWN` / `restored` in a loop), or GBOS restarts itself right after connecting | Cross-Device registers the phone with Android's companion-device service as a new association on every reconnect and never removes old ones (App Cast adds a `SyntheticPhone` one per session). Hundreds of them make every change slow; the link's status flaps although the connection underneath is up, and a change can crash `system_server` (`ConcurrentModificationException` in `DevicePresenceProcessor`). `gbos-doctor.py` shows the count | the Continue On bridge (`gb-continuity.jar`, v0.2.1 and later) keeps the one in use and removes the rest, 20 a minute: re-run Prepare and `bake-apps.sh`. To check by hand: `adb shell cmd companiondevice list 10` |
+| Cross-device connects, then drops every minute or two (the keeper logs `link is DOWN` / `restored` in a loop), or GBOS restarts itself right after connecting | Cross-Device registers the phone with Android's companion-device service as a new association on every reconnect and never removes old ones (App Cast adds a `SyntheticPhone` one per session). Hundreds of them make every change slow; the link's status flaps although the connection underneath is up, and a change can crash `system_server` (`ConcurrentModificationException` in `DevicePresenceProcessor`). `gbos-doctor.py` shows the count | the Continue On bridge (`gb-continuity.jar`, v0.2.1 and later) keeps the one in use and removes the rest, 20 a minute: re-run Prepare and `gbos-overlay.sh`. To check by hand: `adb shell cmd companiondevice list 10` |
 | Cross-device never connects; the keeper's log repeats `Gate forced 0 time(s)` | on legacy images without `waydroid_lid` (`mBaseState=CLOSED`), the Cross-Device Services app (`com.google.ambient.streaming`) updated itself and its obfuscated class names changed, so the keeper's debugger breakpoint lands on nothing; on current images with `waydroid_lid` (`mBaseState=OPEN`), `jdb` is not needed | update `input-bridge` for native `waydroid_lid` (`gbos-doctor.py` checks base device state), or let `resolve_cds_names.py` resolve the new names automatically |
 
 ### When an app update renames the classes
@@ -164,4 +164,4 @@ Check any new match manually if auto-resolution ever fails, and please open an i
 * Java without source: `am set-debug-app -w <pkg>`, `adb forward tcp:8700 jdwp:<pid>`, `jdb -attach localhost:8700`; the first
   command must be `suspend`.
 * Host side logs: `journalctl --user -u 'gb-*'`, `/run/user/$UID/gbos/*.log`.
-* **Never:** run `try.sh` or `waydroid init -f` unless you mean to reset Waydroid; run `adb kill-server` while services are using adb.
+* **Never:** run `gbos-image.sh` or `waydroid init -f` unless you mean to reset Waydroid; run `adb kill-server` while services are using adb.

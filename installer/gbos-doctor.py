@@ -135,10 +135,10 @@ def check_host(a):
              "watch waydroid_lid as a lid switch",
              "sudo install -m 644 recipe/65-waydroid-input-ignore.rules /etc/udev/rules.d/ && sudo rm -f /etc/udev/rules.d/99-waydroid-input-ignore.rules && sudo udevadm control --reload-rules")
     else:
-        warn("host", "udev rule that hides Waydroid's virtual input devices from the desktop: missing", "it is installed by try.sh")
+        warn("host", "udev rule that hides Waydroid's virtual input devices from the desktop: missing", "it is installed by gbos-image.sh")
     conf = read("/etc/modules-load.d/waydroid-iptables.conf")
     if conf is None:
-        warn("host", "legacy iptables modules are not set to load at boot", "try.sh writes /etc/modules-load.d/waydroid-iptables.conf")
+        warn("host", "legacy iptables modules are not set to load at boot", "gbos-image.sh writes /etc/modules-load.d/waydroid-iptables.conf")
     else:
         miss = [m for m in conf.split() if not loaded_module(m)]
         (warn if miss else ok)("host", "legacy iptables modules: " + (("not loaded: " + ", ".join(miss)) if miss else "loaded"),
@@ -158,7 +158,7 @@ def waydroid_status():
 def check_waydroid(a):
     cfg = read(WAYDROID + "/waydroid.cfg")
     if cfg is None:
-        fail("waydroid", "Waydroid is not initialised (%s/waydroid.cfg missing)" % WAYDROID, "run the installer's try.sh")
+        fail("waydroid", "Waydroid is not initialised (%s/waydroid.cfg missing)" % WAYDROID, "run the installer's gbos-image.sh")
         return
     m = re.search(r"^images_path\s*=\s*(\S+)", cfg, re.M)
     ip = m.group(1) if m else "/etc/waydroid-extra/images"
@@ -167,7 +167,7 @@ def check_waydroid(a):
         if os.path.isfile(p) and os.path.getsize(p) > 0:
             ok("waydroid", "%s present (%.0f MB)" % (img, os.path.getsize(p) / 2**20))
         else:
-            fail("waydroid", "%s missing in %s" % (img, ip), "re-run try.sh (or restore a backup: installer/gbos-backup.py)")
+            fail("waydroid", "%s missing in %s" % (img, ip), "re-run gbos-image.sh (or restore a backup: installer/gbos-backup.py)")
     if not a.offline:
         st = waydroid_status()
         if st:
@@ -186,7 +186,7 @@ def check_waydroid(a):
         for good, what in checks:
             (ok if good else fail)("container", what + (": ok" if good else ": MISSING"), "" if good else fix)
     else:
-        fail("container", "%s/lxc/waydroid/config not found" % WAYDROID, "try.sh creates it")
+        fail("container", "%s/lxc/waydroid/config not found" % WAYDROID, "gbos-image.sh creates it")
     for pf in ("waydroid.prop", "waydroid_base.prop"):
         t = read(WAYDROID + "/" + pf)
         if t is None:
@@ -199,7 +199,7 @@ def check_waydroid(a):
         if re.search(r"^debug\.stagefright\.ccodec=0$", t, re.M):
             fail("container", "%s: debug.stagefright.ccodec=0 (Codec2 off: apps have no video/audio codecs)" % pf,
                  "sudo sed -i 's/^debug.stagefright.ccodec=.*/debug.stagefright.ccodec=4/' %s/%s, then restart Waydroid "
-                 "(try.sh does this; `waydroid init`/upgrade rewrites it)" % (WAYDROID, pf))
+                 "(gbos-image.sh does this; `waydroid init`/upgrade rewrites it)" % (WAYDROID, pf))
         else:
             ok("container", "%s: Codec2 codecs enabled for apps" % pf)
     # the optional hybrid GPU mode
@@ -217,7 +217,7 @@ BAKED = [
     "system/lib64/libaudiohal@7.1.so", "system/lib64/libinputflinger.so", "system/etc/audioctl.apk",
     "system/bin/gb-wifi.sh", "system/etc/fakewifi.apk", "system/etc/bthal.apk", "product/overlay/GbLanWifiOverlay.apk",
 ]
-# Baked by bake-apps.sh only when Prepare built them (v0.2.0 and later); reported on their own, so an older work folder
+# Baked by gbos-overlay.sh only when Prepare built them (v0.2.0 and later); reported on their own, so an older work folder
 # reads as "re-run Prepare", not as a broken bake.
 BAKED_V02 = {
     "system/bin/gb-surfaceflinger.sh": "multi-window mode", "system/lib64/libgb-sf-waydroid.so": "multi-window mode",
@@ -243,24 +243,24 @@ def check_overlay(a):
     lower = P(WAYDROID + "/overlay")
     upper = P(WAYDROID + "/overlay_rw/system")
     if not os.path.isdir(lower):
-        warn("overlay", "nothing has been baked yet (%s/overlay missing)" % WAYDROID, "stop Waydroid, then sudo ./bake-apps.sh")
+        warn("overlay", "nothing has been baked yet (%s/overlay missing)" % WAYDROID, "stop Waydroid, then sudo ./gbos-overlay.sh")
         return
     missing = [f for f in BAKED if not os.path.isfile(os.path.join(lower, f))]
     if missing:
-        warn("overlay", "%d baked file(s) missing, e.g. %s" % (len(missing), missing[0]), "stop Waydroid, then sudo ./bake-apps.sh")
+        warn("overlay", "%d baked file(s) missing, e.g. %s" % (len(missing), missing[0]), "stop Waydroid, then sudo ./gbos-overlay.sh")
     else:
         ok("overlay", "all %d baked files are present" % len(BAKED))
     miss2 = [f for f in BAKED_V02 if not os.path.isfile(os.path.join(lower, f))]
     if miss2:
         feats = sorted({BAKED_V02[f] for f in miss2})
         warn("overlay", "%s not baked (missing %s)" % (" and ".join(feats), ", ".join(os.path.basename(f) for f in miss2)),
-             "re-run Prepare from v0.2.0 or later, then stop Waydroid and sudo ./bake-apps.sh")
+             "re-run Prepare, then stop GBOS and sudo ./gbos-overlay.sh")
     else:
         ok("overlay", "multi-window and Continue On files are baked")
     # v0.3.0: services.jar with the companion-device race fixed (a Cross-Device reconnect used to crash system_server).
     if not os.path.isfile(os.path.join(lower, "system/framework/services.jar")):
         warn("overlay", "the Cross-Device reconnect crash fix is not baked (system/framework/services.jar)",
-             "re-run Prepare from v0.3.0 or later, then stop Waydroid and sudo ./bake-apps.sh")
+             "re-run Prepare, then stop GBOS and sudo ./gbos-overlay.sh")
     else:
         ok("overlay", "the Cross-Device reconnect crash fix is baked")
     # A copy of a baked file in the writable layer WINS over the baked one: a "fix" that does nothing.
@@ -279,7 +279,7 @@ def check_overlay(a):
     if shadows:
         warn("overlay", "%d baked file(s) are shadowed by a different copy in the writable layer: %s%s" % (
             len(shadows), ", ".join(shadows[:3]), " ..." if len(shadows) > 3 else ""),
-            "stop Waydroid; sudo ./bake-apps.sh deletes the stale copies")
+            "stop Waydroid; sudo ./gbos-overlay.sh deletes the stale copies")
     else:
         ok("overlay", "nothing in the writable layer shadows a baked file")
 
@@ -378,7 +378,7 @@ def check_live(a):
         n = int(n_assoc)
         (ok if n <= 20 else warn)(
             "android", "Cross-device companion associations: %d%s" % (n, "" if n <= 20 else " (piling up: the link flaps)"),
-            "" if n <= 20 else "re-run Prepare and bake-apps.sh for the pruning Continue On bridge (docs/TROUBLESHOOTING.md#phone-hub)")
+            "" if n <= 20 else "re-run Prepare and gbos-overlay.sh for the pruning Continue On bridge (docs/TROUBLESHOOTING.md#phone-hub)")
     # The input bridge's pointer/touch range must equal the display or the cursor and touches land in the wrong place.
     # A current bridge follows waydroid.display_width/height (published by the hwcomposer) by itself; an older one
     # needs persist.gbos.display to match `wm size`.

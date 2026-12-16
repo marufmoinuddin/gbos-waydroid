@@ -4,7 +4,7 @@ Everything here is applied to files **extracted from the user's own downloaded i
 Nothing patched is ever stored in this repository. Each script checks the original bytes at every site before
 writing, so an image of a different build stops the install with a clear message instead of being patched blindly.
 
-Base build: Lenovo Googlebook 15 recovery `17.CL3B.260622.271.R1` (see `sources.lock`).
+Base build: Lenovo Googlebook 15 recovery `17.CL3B.260622.301.R2` (see `sources.lock`).
 
 Status key: **exact** = running the script on the file from the image produced a byte-identical copy of the
 file the working system uses (checked 2026-11-04). **pattern** = the script finds its target by byte pattern,
@@ -12,7 +12,7 @@ so it does not depend on an exact build.
 
 | Output (what the image gets) | Input file, from | Script(s), in order | Status |
 |---|---|---|---|
-| `libselinux.so` | Googlebook `system_a`: `/system/lib64/libselinux.so` | `patch-libselinux-base.py`, then `patch-libselinux-ctx.py`; `bake-apps.sh` applies a third, in-line `getprevcon` patch | **exact** (base + ctx) |
+| `libselinux.so` | Googlebook `system_a`: `/system/lib64/libselinux.so` | `patch-libselinux-base.py`, then `patch-libselinux-ctx.py`; `gbos-overlay.sh` applies a third, in-line `getprevcon` patch | **exact** (base + ctx) |
 | `libalarm_jni.so` | `system_a`: `/system/lib64/libalarm_jni.so` | `patch-alarm-jni.py SRC DST` | **exact** |
 | `libmeminfo.so` | `system_a`: `/system/lib64/libmeminfo.so` | `patch-libmeminfo-gpumem.py FILE` (in place) | **exact** |
 | `libandroid_runtime.so` | `system_a`: `/system/lib64/libandroid_runtime.so` | `patch-androidruntime-stubs.py FILE` (in place) | **exact** (script reconstructed from the diff, 2026-11-04) |
@@ -21,9 +21,9 @@ so it does not depend on an exact build.
 | `vold_prepare_subdirs` | `system_a`: `/system/bin/vold_prepare_subdirs` | `patch-vold-subdirs.py SRC DST` | **exact** (compared with the file in the running container; the copy in the old work tree is root-only) |
 | `bpfloader` | `system_a`: `/system/bin/bpfloader` | `patch-bpfloader.py IN [OUT]` | **functionally identical**. All loaded segments match the working copy byte for byte; only the ELF section-header metadata after the loaded data (3,246 bytes, plus `e_shstrndx`) differs, which the kernel loader ignores. The script finds its target by byte pattern. |
 | `libbluetooth_jni.so` | `system_a`: `/system/apex/com.google.android.bt.apex` -> `apex_payload.img` (erofs) -> `/lib64/libbluetooth_jni.so` | `patch-bt-alarm.py SRC DST` | **exact** |
-| `services.jar` (installed by `bake-apps.sh` into the overlay) | `system_a`: `/system/framework/services.jar` | `patch-services-cdm-race.py SRC DST` (baksmali/smali 2.5.2, single-threaded: reproducible) | **exact** (reproducible: two runs give the same bytes). The same code has run on the developer's install since 2026-11-29 (that copy came from an earlier multi-threaded build: same classes, different dex ordering). Two methods change. `DevicePresenceProcessor.setOnDevicePresenceEventListener` replays present devices over copies of the presence sets and catches a `ConcurrentModificationException` instead of crashing system_server on a Cross-Device reconnect. `AssociationStore.broadcastChange` runs its `RemoteCallbackList.broadcast()` under a lock on that list, so two association changes at once no longer throw "beginBroadcast() called while already in a broadcast" back at (and crash) the Cross-Device app; the listener interface is oneway, so the lock is held only while the calls are queued. Disassembling the rest of `classes.dex` gives the same code; the only textual difference is 27 `static final boolean` fields losing an explicit `= false` (the same value). The other 66 jar entries are byte-identical. The image's `services.odex` no longer matches, so ART uses the JIT for it. |
-| `hwcomposer.waydroid.so` | Lineage 23.2 vendor image: `/lib64/hw/hwcomposer.waydroid.so` | `patch-hwcomposer-nullbuf.py`, `patch-hwcomposer-createbuf.py` (both run inside `try.sh`) | **pattern/offset**, runs in `try.sh` |
-| `libaudiohal@7.1.so`, `libinputflinger.so` | `system_a`: `/system/lib64/` | in-line Python in `bake-apps.sh` | the originals are byte-identical to the `.orig` files the working system uses |
+| `services.jar` (installed by `gbos-overlay.sh` into the overlay) | `system_a`: `/system/framework/services.jar` | `patch-services-cdm-race.py SRC DST` (baksmali/smali 2.5.2, single-threaded: reproducible) | **exact** (reproducible: two runs give the same bytes). The same code has run on the developer's install since 2026-11-29 (that copy came from an earlier multi-threaded build: same classes, different dex ordering). Two methods change. `DevicePresenceProcessor.setOnDevicePresenceEventListener` replays present devices over copies of the presence sets and catches a `ConcurrentModificationException` instead of crashing system_server on a Cross-Device reconnect. `AssociationStore.broadcastChange` runs its `RemoteCallbackList.broadcast()` under a lock on that list, so two association changes at once no longer throw "beginBroadcast() called while already in a broadcast" back at (and crash) the Cross-Device app; the listener interface is oneway, so the lock is held only while the calls are queued. Disassembling the rest of `classes.dex` gives the same code; the only textual difference is 27 `static final boolean` fields losing an explicit `= false` (the same value). The other 66 jar entries are byte-identical. The image's `services.odex` no longer matches, so ART uses the JIT for it. |
+| `hwcomposer.waydroid.so` | Lineage 23.2 vendor image: `/lib64/hw/hwcomposer.waydroid.so` | `patch-hwcomposer-nullbuf.py`, `patch-hwcomposer-createbuf.py` (both run inside `gbos-image.sh`) | **pattern/offset**, runs in `gbos-image.sh` |
+| `libaudiohal@7.1.so`, `libinputflinger.so` | `system_a`: `/system/lib64/` | in-line Python in `gbos-overlay.sh` | the originals are byte-identical to the `.orig` files the working system uses |
 | `input-bridge` | built from `native/input-bridge.c` | none (source fixed; range follows `waydroid.display_width/height`, then `persist.gbos.display`, then 1920x1080) | the earlier rebuild with the same default was instruction-identical to the working binary; following the live size is new (2026-12-07) and has not been run on a device yet |
 
 ## Why `libselinux` needed a new script
@@ -33,7 +33,7 @@ so it does not depend on an exact build.
 script: `is_selinux_enabled()` returns 0, `setfscreatecon()` returns 0, and one conditional jump is made
 unconditional. They are now `patch-libselinux-base.py`, and base + ctx reproduces the working file exactly.
 
-Note on naming: `bake-apps.sh` reads `libselinux.orig.so`, but that file is **not** the stock library. Its md5
+Note on naming: `gbos-overlay.sh` reads `libselinux.orig.so`, but that file is **not** the stock library. Its md5
 (`2be75f3e…`) is that of the base + ctx output (`libselinux-gb.so`), so the in-line `getprevcon` patch is the
 third layer on top of the other two. The installer must hand it the derived `libselinux-gb.so` under that name.
 
@@ -52,16 +52,16 @@ For the symptom each patch removes, see [docs/FIX-CATALOG.md](../docs/FIX-CATALO
 
 ## Open items
 
-- `hwcomposer.waydroid.so` patches run inside `try.sh` against the Lineage vendor image; the installer prepares
+- `hwcomposer.waydroid.so` patches run inside `gbos-image.sh` against the Lineage vendor image; the installer prepares
   `vendor.img` but the patch step itself has not been run from a fresh work folder yet.
 - `bpfloader`: if the install should be byte-reproducible, strip section headers the same way; not needed to run.
 
 ## Closed
 
-- The in-line `bake-apps.sh` patches (`libselinux` getprevcon, `libaudiohal@7.1`, `libinputflinger`) get their inputs from
+- The in-line `gbos-overlay.sh` patches (`libselinux` getprevcon, `libaudiohal@7.1`, `libinputflinger`) get their inputs from
   the installer: `libaudiohal-7.1.orig.so` and `libinputflinger.orig.so` are stock `system_a` files (sha256-pinned in
   `derive_patched.py`); `libselinux.orig.so` is a copy of the derived `libselinux-gb.so`.
-- `input-bridge`: the release `bake-apps.sh` installs the rebuilt binary instead of byte-patching an old one.
+- `input-bridge`: the release `gbos-overlay.sh` installs the rebuilt binary instead of byte-patching an old one.
 - `vendor.waydroid.task@1.0-*` (the Waydroid task HAL): taken from the ATV Android 16 `system.img`
   (`/system/bin/hw/...-service`, `/system/etc/init/...rc`, `/system/system_ext/lib64/...so`); md5-identical to the
   files the working system uses.

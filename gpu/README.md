@@ -73,7 +73,7 @@ gpu/gbos-gpu status
 ```
 
 **After `waydroid upgrade` or `waydroid init`** Waydroid rewrites those files and the mode silently turns off.
-`gbos-gpu status` shows it; `sudo gbos-gpu apply` puts it back. Re-run `apply` after the normal `try.sh` too.
+`gbos-gpu status` shows it; `sudo gbos-gpu apply` puts it back. Re-run `apply` after the normal `gbos-image.sh` too.
 
 If you already have a hand-made setup of this kind, `enable` refuses and lists the lines; `--adopt` takes them over.
 

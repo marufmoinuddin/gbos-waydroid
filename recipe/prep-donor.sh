@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build donor-a16/: Waydroid-patched Android 16 binaries from the WayDroid-ATV system image,
 # plus the transitive closure of their libraries (minus bionic, which stays Googlebook's).
-# Runs as the normal user; try.sh then patches RUNPATH and installs them.
+# Runs as the normal user; gbos-image.sh then patches RUNPATH and installs them.
 #   ./prep-donor.sh
 set -euo pipefail
 cd "$(dirname "$0")"

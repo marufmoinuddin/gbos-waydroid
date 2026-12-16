@@ -7,7 +7,7 @@ trial: go one milestone at a time, check each before moving on, and **stop at th
 ## What "update" means here
 
 GBOS is a different Android (17, from the Googlebook image) from the one in a stock Waydroid (LineageOS, Android 11 to
-16). `try.sh` replaces the system and **moves Waydroid's data aside** (renamed, kept): the apps, accounts and files inside the old Android do
+16). `gbos-image.sh` replaces the system and **moves Waydroid's data aside** (renamed, kept): the apps, accounts and files inside the old Android do
 not carry over, because they belong to a different Android version. What you can keep is a way back: `gbos-backup.py`
 saves the old install so you can restore it.
 
@@ -61,11 +61,11 @@ waydroid session stop && sudo waydroid container stop
 cd ~/gbos/work
 sudo ./gbos-backup.py backup --out /a/disk/folder --with overlay,images,data --user $USER
 ./gbos-backup.py verify /a/disk/folder/gbos-backup-*       # every tier must say ok
-sudo ./try.sh                                              # type "reset" when asked
+sudo ./gbos-image.sh                                              # type "reset" when asked
 ```
 
 If the slate is short of disk, back up to an external drive; `images` is the part you can skip if you can re-download
-the stock image later. `try.sh` takes a few minutes and waits three for Android to boot.
+the stock image later. `gbos-image.sh` takes a few minutes and waits three for Android to boot.
 
 **Milestone 2:** a Waydroid window opens and shows the Googlebook desktop. Then run `./gbos-doctor.py`; the
 "container" section should be all `ok`.
@@ -76,7 +76,7 @@ If it does not boot, do not retry blindly: collect the files in "If something fa
 
 ```sh
 waydroid session stop && sudo waydroid container stop
-sudo ./bake-apps.sh
+sudo ./gbos-overlay.sh
 waydroid session start
 ./gbos-doctor.py
 ```
@@ -116,7 +116,7 @@ Stop at the first failing milestone and collect, **before** changing anything:
 
 ```sh
 ./gbos-doctor.py --json > doctor.json
-tail -n 300 ~/gbos/work/logcat.txt  ~/gbos/work/dmesg.txt  ~/gbos/work/waydroid.log  ~/gbos/work/status.txt
+tail -n 300 ~/gbos/work/logs/*
 ```
 
 and the exact output of the failing command. These can contain account names, network names and addresses: read
@@ -138,5 +138,5 @@ and, if you installed host services, `host/install-host.sh phonehub --remove` an
 * The kernel lacks something (`check` should have said so).
 * The display is not 1920x1080 (step 3).
 * Less RAM than the 7.6 GiB it was developed on: Android's memory killer removes Play services and the cast app.
-* `try.sh`'s hardware-composer patch step has never been run from a fresh work folder: look for "hwcomposer patch failed" in its output.
+* `gbos-image.sh`'s hardware-composer patch step has never been run from a fresh work folder: look for "hwcomposer patch failed" in its output.
 * A different Waydroid version rewrites config the recipe depends on: `restore-container-tweaks.sh` re-applies it.

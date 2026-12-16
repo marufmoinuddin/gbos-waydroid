@@ -2,7 +2,7 @@
 # Nothing listed here is stored in this repository.
 # Format: name | url | bytes | sha256 | note
 
-googlebook_recovery | https://dl.google.com/device/recovery/ruby-user/16452207/recovery.zip | 7816442985 | 3c4dc7f636f29a1207e71d001fd2864aa20ce8354faecd2ef1ae47582b977f6c | Lenovo Googlebook 15 recovery, build 17.CL3B.260622.271.R1. Contains one 19069493760-byte android-desktop_signed_recovery_image.bin. Includes the Play Store and GMS, which are taken from the image.
+googlebook_recovery | https://dl.google.com/device/recovery/ruby-user/17068098/recovery.zip | 7890521809 | 080aebdb4a0e823b9d3735c7334046cc49cc292fcb73609c34ab4cf377d250f3 | Lenovo Googlebook 15 recovery, build 17.CL3B.260622.301.R2. Contains one 19069493760-byte android-desktop_signed_recovery_image.bin. Includes the Play Store and GMS, which are taken from the image.
 
 waydroid_atv_system | https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260717/lineage-23.2-20260717-VANILLA-waydroid_x86_64-system.zip | 1103813388 | 152e0f5c01cf10cc4c7ec93723c286308a06cb1334e6eeb4a4039cb345f97ae4 | Android 16 donor. Holds system.img (1417170944 bytes).
 

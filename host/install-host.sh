@@ -90,7 +90,7 @@ do_system() {
             else say "gb-bt-bridge is in use: restart it after stopping GBOS (sudo systemctl restart gb-bt-bridge), or reboot"; fi
         done
         say ""
-        say "The container halves (gb-lan.sh, gb-wifi.sh, the apps) are installed by recipe/bake-apps.sh."
+        say "The container halves (gb-lan.sh, gb-wifi.sh, the apps) are installed by recipe/gbos-overlay.sh."
         say "Restart Waydroid afterwards so the container picks everything up."
     fi
 }

@@ -34,7 +34,7 @@ def main(path):
     b[FN:FN+len(PATCH)] = PATCH
     with open(path, "wb") as f:
         f.write(b)
-    print(f"patched ReadPerProcessGpuMem @ 0x{FN:x}: {ORIG.hex()} -> {PATCH.hex()}")
+    print("patched libmeminfo.so")
     return 0
 
 if __name__ == "__main__":

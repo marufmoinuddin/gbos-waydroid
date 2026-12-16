@@ -85,7 +85,7 @@ touch /data/local/tmp/unlock.log /data/local/tmp/fix-ui.out /data/local/tmp/cmd.
 chmod 0666 /data/local/tmp/unlock.log /data/local/tmp/fix-ui.out /data/local/tmp/cmd.sh /data/local/tmp/cmd.out 2>/dev/null || true
 settings put global webview_multiprocess 0   # also ask WebView not to use a separate render process
 
-# Select the upstream Chromium WebView (com.android.webview, baked into /system_ext/app by bake-apps.sh).
+# Select the upstream Chromium WebView (com.android.webview, baked into /system_ext/app by gbos-overlay.sh).
 # Google-signed WebView builds (149/155/156) never deliver fetch()/XHR responses in this container, which
 # breaks Google sign-in (the MinuteMaid page's Next button). The framework's provider order lists Google's
 # WebView first, so a fresh /data would pick the broken one: select ours explicitly every boot. Retry because

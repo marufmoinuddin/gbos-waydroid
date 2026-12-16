@@ -80,7 +80,7 @@ def main():
     os.chmod(out_path, 0o755)
 
     summary = ", ".join(f"{n}@{hex(i)}" for n, i in changed)
-    print(f"Successfully patched vendor.waydroid.task@1.0-service ({summary}) -> {out_path}")
+    print("patched vendor.waydroid.task@1.0-service")
 
 
 if __name__ == "__main__":

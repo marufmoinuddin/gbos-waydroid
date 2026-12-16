@@ -7,7 +7,7 @@
     gbos-install.py prepare --downloads DIR --work DIR     extract, patch and assemble the build folder
                             [--prebuilt DIR | --ndk DIR]
 
-`prepare` leaves DIR ready for the recipe scripts (try.sh, bake-apps.sh), which run as root and are started
+`prepare` leaves DIR ready for the recipe scripts (gbos-image.sh, gbos-overlay.sh), which run as root and are started
 separately so nothing is changed on the host without you asking for it.
 
 Nothing downloaded or derived is ever written inside this repository. Scratch data goes under --work (disk),
@@ -881,10 +881,10 @@ def cmd_check(a):
     home = os.path.expanduser("~" + os.environ.get("SUDO_USER", "")) if os.environ.get("SUDO_USER") else os.path.expanduser("~")
     wd = os.path.join(home, ".local/share/waydroid/data")
     if os.path.isdir(wd):
-        say("  waydroid data      %s exists: try.sh will MOVE it aside (data.before-gbos-<time>, not deleted); the new Android must start on clean"
+        say("  waydroid data      %s exists: gbos-image.sh will MOVE it aside (data.before-gbos-<time>, not deleted); the new Android must start on clean"
             % wd)
         say("                     data, or it keeps the old Android's user layout and shows only a bare wallpaper (docs/FIX-CATALOG.md entry 25).")
-        rep.add("waydroid", "existing data", "info", "%s exists: try.sh moves it aside (not deleted)" % wd, path=wd)
+        rep.add("waydroid", "existing data", "info", "%s exists: gbos-image.sh moves it aside (not deleted)" % wd, path=wd)
     say("")
     say("optional hybrid-GPU mode (Intel desktop + NVIDIA Vulkan): not part of the normal install; to see whether this")
     say("machine could use it, run  gpu/gbos-gpu detect")
@@ -1380,6 +1380,8 @@ def cmd_prepare(a):
         need_file(rec, lock["googlebook_recovery"], D)
         run([sys.executable, os.path.join(HERE, "extract_recovery.py"), rec, "--extract"] + parts + ["--out", W])
         st.mark("recovery", key)
+    with open(os.path.join(W, "gbos-base.id"), "w") as f:      # which build this folder's patched files belong to
+        f.write(key + "\n")
 
     # 2) the Android 16 donor, Lineage vendor image and the upstream WebView
     atv16 = os.path.join(W, "atv16", "system.img")
@@ -1413,7 +1415,7 @@ def cmd_prepare(a):
     copy_tree(os.path.join(ROOT, "android"), W)
     copy_tree(os.path.join(ROOT, "assets", "lock_prompt"), os.path.join(W, "assets", "lock_prompt"))
     stage_native(a, W)
-    for tool in ("gbos-backup.py", "gbos-doctor.py"):          # next to try.sh, so the destructive step can use them
+    for tool in ("gbos-backup.py", "gbos-doctor.py"):          # next to gbos-image.sh, so the destructive step can use them
         shutil.copy2(os.path.join(HERE, tool), os.path.join(W, tool))
         os.chmod(os.path.join(W, tool), 0o755)
 
@@ -1423,7 +1425,7 @@ def cmd_prepare(a):
     tools = stage_smali(W, D, lock)
     run([sys.executable, os.path.join(HERE, "derive_patched.py"), "--system-a", os.path.join(W, "system_a.img"),
          "--out", W, "--recipe", os.path.join(ROOT, "recipe"), "--tools", tools])
-    # bake-apps.sh applies its own in-line patch on top of libselinux-gb.so (see recipe/PATCHES.md)
+    # gbos-overlay.sh applies its own in-line patch on top of libselinux-gb.so (see recipe/PATCHES.md)
     shutil.copyfile(os.path.join(W, "libselinux-gb.so"), os.path.join(W, "libselinux.orig.so"))
 
     # 5) the Waydroid task HAL, taken from the same ATV image
@@ -1449,9 +1451,20 @@ def cmd_prepare(a):
 
     say("")
     say("work folder ready: %s" % W)
-    say("next (as root, from that folder):  sudo ./try.sh   then   sudo ./bake-apps.sh")
-    say("then the host services:  host/install-host.sh phonehub --work %s" % W)
-    say("                          sudo host/install-host.sh system lan wifi firewall")
+    import gbos_update
+    if gbos_update.base_image_differs():
+        say("GBOS is installed here from an older base image. To move it to this one and keep your data:")
+        say("    cd %s && sudo ./gbos-image.sh upgrade" % W)
+    elif os.path.exists("/etc/waydroid-extra/images/system.img"):
+        say("GBOS is already installed here, from this base image. To apply what changed:")
+        say("    stop GBOS, then  cd %s && sudo ./gbos-overlay.sh" % W)
+    else:
+        say("next, from that folder:")
+        say("    sudo ./gbos-image.sh install")
+        say("    sudo ./gbos-overlay.sh")
+        say("then the host services:")
+        say("    host/install-host.sh phonehub --work %s" % W)
+        say("    sudo host/install-host.sh system lan wifi firewall")
     return 0
 
 

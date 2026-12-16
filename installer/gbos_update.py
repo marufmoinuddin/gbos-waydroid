@@ -246,6 +246,16 @@ def installed_anything():
                 os.path.exists("/var/lib/waydroid/overlay/system/bin/input-bridge"))
 
 
+def base_image_differs(image="/etc/waydroid-extra/images/system.img"):
+    """True when the installed system image is from another Google build than sources.lock pins. The overlay holds
+    patched files from that build, so it must not be baked until the image has been upgraded too."""
+    if not os.path.exists(image):
+        return False
+    pin = re.search(r"^googlebook_recovery\s*\|[^|]*\|[^|]*\|\s*([0-9a-f]{64})", _read("sources.lock"), re.M)
+    have = _read(image + ".base").strip() or "3c4dc7f636f29a1207e71d001fd2864aa20ce8354faecd2ef1ae47582b977f6c"
+    return bool(pin) and have != pin.group(1)
+
+
 def build_plan(base, head):
     """{"steps": [...], "manual": [...], "notes": [...]} for updating an install made from `base` to `head`."""
     cfg = config()
@@ -261,8 +271,8 @@ def build_plan(base, head):
     def touched(*prefixes):
         return everything or any(f.startswith(prefixes) for f in files)
 
-    bake_sh = _read("recipe/bake-apps.sh")
-    image_sh = _read("recipe/try.sh") + _read("recipe/build-system-img.sh")
+    bake_sh = _read("recipe/gbos-overlay.sh")
+    image_sh = _read("recipe/gbos-image.sh") + _read("recipe/build-system-img.sh")
 
     def feeds(f, text):
         name = os.path.basename(f)
@@ -325,20 +335,25 @@ def build_plan(base, head):
     image_changed = []
     if not gnome:
         # new Android binaries (native/ built here, or a release's prebuilt ones) only reach GBOS through the bake
-        bake = everything or "recipe/bake-apps.sh" in files or native_here or "prebuilt.sha256" in files
+        bake = everything or "recipe/gbos-overlay.sh" in files or native_here or "prebuilt.sha256" in files
         for f in files:
-            if f in ("recipe/try.sh", "recipe/build-system-img.sh"):
+            if f in ("recipe/gbos-image.sh", "recipe/build-system-img.sh"):
                 image_changed.append(f)         # these two build the image: the bake script only names them
             elif f.startswith(("recipe/", "android/", "assets/")):
                 if feeds(f, bake_sh):
                     bake = True
                 elif feeds(f, image_sh):
                     image_changed.append(f)
+        if base_image_differs():
+            bake = False
+            manual.append("This version uses a newer base image for GBOS. After Prepare has finished, move to it in a "
+                          "terminal (your accounts, apps and data stay, and it can be undone):  cd %s && sudo "
+                          "./gbos-image.sh upgrade" % shlex.quote(W))
         if bake:
             steps.append({"id": "session_stop", "title": "Stop the GBOS session", "kind": "session_stop",
                           "argv": ["waydroid", "session", "stop"]})
             steps.append({"id": "bake", "title": "Bake the overlay", "root": True,
-                          "argv": ["bash", "-c", 'waydroid container stop >/dev/null 2>&1 || true; cd "$1" && ./bake-apps.sh',
+                          "argv": ["bash", "-c", 'waydroid container stop >/dev/null 2>&1 || true; cd "$1" && ./gbos-overlay.sh',
                                    "bake", W]})
     if image_changed:
         manual.append("These changes are only in the GBOS system image: %s. They take effect after Build and reset, "

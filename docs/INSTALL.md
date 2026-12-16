@@ -117,7 +117,7 @@ installer/gbos-install.py check                                      # should no
 ```
 
 Details, limits and licensing: [kernel/README.md](../kernel/README.md); a worked example on an unsupported machine: [UNSUPPORTED-HARDWARE.md](UNSUPPORTED-HARDWARE.md).
-`try.sh` refuses to start on a CPU that needs `vexemu` before it is loaded, and warns about the binder problem.
+`gbos-image.sh` refuses to start on a CPU that needs `vexemu` before it is loaded, and warns about the binder problem.
 
 **After a kernel update** the add-ons must be built again for the new kernel (run the check again; it lists them as needed).
 **Secure Boot:** the add-ons are unsigned, so a kernel in lockdown or with enforced signatures refuses them; see
@@ -166,33 +166,34 @@ sudo ./gbos-backup.py backup --out /a/disk/folder --with overlay,data --user $US
 ./gbos-backup.py verify /a/disk/folder/gbos-backup-<time>
 ```
 
-The small part (container config, properties, host rules and units) is saved automatically by `try.sh` into `W/backups`.
+The small part (container config, properties, host rules and units) is saved automatically by `gbos-image.sh` into `W/backups`.
 `gbos-backup.py restore <folder>` puts it back with Waydroid stopped; it moves what it replaces aside (never deletes).
 
 ```sh
-sudo ./try.sh          # asks you to type "reset"; GBOS_YES=1 skips the question
+sudo ./gbos-image.sh          # asks you to type "reset"; GBOS_YES=1 skips the question
 ```
 
-This is the step to think about. `try.sh`:
+This is the step to think about. `gbos-image.sh`:
 
 * merges the Googlebook partitions into `system.img` and patches a copy of the vendor image, and copies both to
   `/etc/waydroid-extra/images/`;
 * runs **`waydroid init -f`**, which deletes Waydroid's writable overlay, and **moves your existing Android data aside** (`~/.local/share/waydroid/data` is renamed to `data.before-gbos-<time>`, not deleted: the new Android has to start on a clean `/data`);
 * edits `/var/lib/waydroid` (container config, properties) and installs a udev rule and a modules-load file for the
   legacy iptables modules, loading them now;
-* starts Waydroid and waits about three minutes for Android to boot, leaving logs in `W`.
+* starts GBOS and waits until it is up (usually a minute or two). If it doesn't come up, the logs of the attempt
+  are in `W/logs`.
 
 Do not run it on a Waydroid install you care about without a backup of `~/.local/share/waydroid`.
 
 ## 4. Bake the overlay
 
-`bake-apps.sh` writes everything persistent (the WebView, the stub services, the boot scripts, the apps, the patched
+`gbos-overlay.sh` writes everything persistent (the WebView, the stub services, the boot scripts, the apps, the patched
 libraries) into Waydroid's lower overlay. It never touches your data, and it is also how you apply updates later.
 Waydroid must be fully stopped:
 
 ```sh
 waydroid session stop && sudo waydroid container stop
-sudo ./bake-apps.sh
+sudo ./gbos-overlay.sh
 waydroid session start
 ```
 
@@ -205,7 +206,7 @@ The first boot afterwards is slow (it scans a large WebView). When it is up, run
 and then:
 `adb connect $(waydroid status | awk '/^IP address/{print $NF}'):5555`.
 
-`sudo ./bake-apps.sh --remove` undoes the baking.
+`sudo ./gbos-overlay.sh --remove` undoes the baking.
 
 ## 5. Host services
 
@@ -251,7 +252,7 @@ Three things that depend on your machine, all checked by `installer/gbos-doctor.
 
 * **Screen size.** The input bridge follows the display size by itself (window, fullscreen, dock and rotation changes included). Only a bridge
   older than December 2026 needs `persist.gbos.display` set by hand ([HARDWARE](HARDWARE.md)).
-* **A fresh `/data`.** If Waydroid ran on this machine before, `try.sh` moves the old data aside (renamed, not deleted). Without that the new Android keeps
+* **A fresh `/data`.** If Waydroid ran on this machine before, `gbos-image.sh` moves the old data aside (renamed, not deleted). Without that the new Android keeps
   the old user layout and shows only a bare wallpaper ([FIX-CATALOG 25](FIX-CATALOG.md)).
 * **A slow CPU.** The first boot and every Google sign-in page are slow; allow several minutes for the first boot and up to a minute per sign-in page
   ([FIX-CATALOG 26](FIX-CATALOG.md) if Next does nothing).
@@ -301,7 +302,7 @@ Then:
 3. In GBOS, open the Cross-device services popup and scan its QR code with the phone.
 4. Start casting from the phone app (it finds your PC on its own), or open App Cast in GBOS.
 5. Optional: put the **Phone Hub widget** on the GBOS desktop (right-click the desktop, Widgets, "Phone Hub"). It shows
-   whether the Cross-Device link to your phone is up and has a **Reconnect** button. `bake-apps.sh` installs it as a system
+   whether the Cross-Device link to your phone is up and has a **Reconnect** button. `gbos-overlay.sh` installs it as a system
    app when the work folder was prepared with `--phone-hub`; it talks to the `gb-link-daemon` host service.
 
 Status and repair: `~/.local/share/gbos/phonehub/appcast_up.sh status`, `gb-reconnect.sh`. See
@@ -317,7 +318,7 @@ Only for Intel + NVIDIA machines: [gpu/README.md](../gpu/README.md). Run `gpu/gb
 The installer can do this for you, for a full GBOS install and for GNOME Integration alike: its **Update** step (or
 `installer/gbos-install.py update` in a terminal, as your normal user, never with sudo) pulls the new version with
 git and re-runs only the steps the changed files feed. `update status` shows what is new and what it would run,
-without changing anything. It never runs `try.sh` (Build and reset): when an update needs it, it says so at the end.
+without changing anything. It never runs `gbos-image.sh` (Build and reset): when an update needs it, it says so at the end.
 It needs a copy cloned with git; with a downloaded release, unpack the new one and run its installer.
 
 When GBOS Cast or the phone helper changed, Update also puts the new one on the phone, but only if the phone has an
@@ -343,20 +344,31 @@ What it does, if you would rather do it by hand:
 
 * Newer scripts or apps from this repository: `git pull`, re-run `fetch` (new releases can need new tools), then
   `prepare` (it skips finished stages and rebuilds any app
-  whose sources changed), stop Waydroid, `sudo ./bake-apps.sh`, start Waydroid. **Do not** re-run `try.sh` for this.
+  whose sources changed), stop Waydroid, `sudo ./gbos-overlay.sh`, start Waydroid. **Do not** re-run `gbos-image.sh` for this.
 * With Phone Hub, also refresh the PC and phone sides: `host/install-host.sh phonehub` (new user services, such as the
   notification bridge, and the new phone helper), then the installer's **Set up your phone** step (or
   `gb-phone-setup.sh`) to update GBOS Cast on the phone, then **Re-arm touch forwarding** in GBOS Cast once so the phone
   runs the new helper.
+* **A newer base image** (Google publishes a new Googlebook recovery image, and `sources.lock` moves to it): run
+  Download and Prepare as usual, then in the work folder:
+
+  ```sh
+  sudo ./gbos-image.sh upgrade    # new system image; accounts, apps and data stay; the current GBOS is saved first
+  sudo ./gbos-image.sh rollback   # if it's no good: everything back as it was
+  sudo ./gbos-image.sh keep       # if it's good: delete the saved copy
+  ```
+
+  Update won't bake the overlay until this is done, because parts of the overlay are patched from the base image.
+
 * **Updating from v0.4.0-pre or earlier** (before the link was encrypted) needs all of those, in that order, plus a
   restart of the PC's Phone Hub services (or log out and in): the old and new sides do not talk to each other, and the
   setup step is what pairs them and replaces the old token.
-* Re-run `try.sh` only for a clean rebuild or a new Googlebook build (it resets Waydroid, see step 3).
+* Re-run `gbos-image.sh` only for a clean rebuild or a new Googlebook build (it resets Waydroid, see step 3).
 * If you (or an app) ran `waydroid upgrade` or `waydroid init`, Waydroid's container config was rewritten and Android
   will not boot cleanly: run `sudo ./restore-container-tweaks.sh` (non-destructive, it keeps backups), and
   `sudo gpu/gbos-gpu apply` if you use the GPU mode.
-* To use Waydroid's normal Android again: `sudo ./bake-apps.sh --remove`, then `sudo waydroid init -f` with Waydroid's own
-  images. The files `try.sh` put in `/etc/waydroid-extra/images/` must be removed for that.
+* To use Waydroid's normal Android again: `sudo ./gbos-overlay.sh --remove`, then `sudo waydroid init -f` with Waydroid's own
+  images. The files `gbos-image.sh` put in `/etc/waydroid-extra/images/` must be removed for that.
 
 ## Uninstalling
 

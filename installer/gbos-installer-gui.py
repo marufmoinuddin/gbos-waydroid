@@ -5,7 +5,7 @@
 
 It runs exactly the commands docs/INSTALL.md lists, in the same order, and shows their output. Nothing is hidden: every
 command it runs is printed in the output pane first. Steps that need root ask for your password through polkit (pkexec),
-once per step. The one destructive step (resetting Waydroid) asks you to type "reset" first, as try.sh itself does.
+once per step. The one destructive step (resetting Waydroid) asks you to type "reset" first, as gbos-image.sh itself does.
 
 Needs GTK 4 and libadwaita 1.5 or newer with their Python bindings:
     Debian/Ubuntu: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
@@ -1045,12 +1045,12 @@ class Window(Adw.ApplicationWindow):
                  "<tt>waydroid init -f</tt>, which deletes Waydroid's writable overlay. Your existing Android data is "
                  "<b>moved aside</b> (renamed to <tt>data.before-gbos-TIME</tt>), not deleted.\n\n"
                  "It also edits the container config and properties in <tt>/var/lib/waydroid</tt>, installs a udev rule "
-                 "and a modules-load file for the legacy iptables modules, then starts Waydroid and waits about three "
-                 "minutes for Android to boot. Everything is logged in the work folder.",
+                 "and a modules-load file for the legacy iptables modules, then starts GBOS and waits for it to come up, "
+                 "usually a minute or two.",
                  "Build and reset Waydroid…", destructive=True)
 
         def go(_b):
-            if not self.need_work(p, "try.sh", "system_a.img"):
+            if not self.need_work(p, "gbos-image.sh", "system_a.img"):
                 return
             entry = Gtk.Entry(placeholder_text='type "reset"')
             d = Adw.AlertDialog(heading="Reset Waydroid?",
@@ -1068,7 +1068,7 @@ class Window(Adw.ApplicationWindow):
                 if dlg.choose_finish(res) != "reset":
                     return
                 self.run(p, [self.session_stop(),
-                             Cmd(root=True, args=[self.W], script='cd "$1"\n./try.sh', title="sudo ./try.sh  (in %s)" % self.W)],
+                             Cmd(root=True, args=[self.W], script='cd "$1"\n./gbos-image.sh', title="sudo ./gbos-image.sh  (in %s)" % self.W)],
                          then=lambda: self.next_step(p))
             d.choose(self, None, answered)
         p.run_button.connect("clicked", go)
@@ -1080,15 +1080,15 @@ class Window(Adw.ApplicationWindow):
                  "libraries and the Phone Hub widget) into Waydroid's lower overlay. It never touches your data, and it "
                  "is also how updates are applied later. Waydroid is stopped for it and started again afterwards.\n\n"
                  "<b>The first boot afterwards is slow</b> (it scans a large WebView); give it several minutes. "
-                 "Undo with <tt>sudo ./bake-apps.sh --remove</tt>.",
+                 "Undo with <tt>sudo ./gbos-overlay.sh --remove</tt>.",
                  "Bake")
 
         def go(_b):
-            if not self.need_work(p, "bake-apps.sh"):
+            if not self.need_work(p, "gbos-overlay.sh"):
                 return
             self.run(p, [self.session_stop(),
                          Cmd(root=True, args=[self.W], script='waydroid container stop >/dev/null 2>&1 || true\n'
-                             'cd "$1"\n./bake-apps.sh', title="sudo ./bake-apps.sh  (in %s)" % self.W),
+                             'cd "$1"\n./gbos-overlay.sh', title="sudo ./gbos-overlay.sh  (in %s)" % self.W),
                          self.session_start()],
                      then=lambda: self.next_step(p))
         p.run_button.connect("clicked", go)

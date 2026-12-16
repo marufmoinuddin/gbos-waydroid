@@ -7,7 +7,7 @@
 #   setfscreatecon()      -> return 0      (55 48 89 ..   ->  xor eax,eax ; ret)
 #   one conditional jump made unconditional (74 -> eb) so a failed context lookup is skipped.
 #
-# Offsets are for the Googlebook libselinux.so of build 17.CL3B.260622.271.R1 (151920 bytes); every byte is
+# Offsets are for the Googlebook libselinux.so of build 17.CL3B.260622.271.R1 (unchanged in .301.R2) (151920 bytes); every byte is
 # checked before it is changed, so a different build stops here instead of being patched blindly.
 import sys
 

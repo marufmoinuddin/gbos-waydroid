@@ -8,7 +8,7 @@
 # directly on the file; this script reproduces them from the recorded byte differences.
 # (Instruction semantics were not re-derived; each 8-byte BPF instruction is checked before it is replaced.)
 #
-# Offsets are for netd.o from the tethering APEX of build 17.CL3B.260622.271.R1 (361088 bytes).
+# Offsets are for netd.o from the tethering APEX of build 17.CL3B.260622.271.R1 (unchanged in .301.R2) (361088 bytes).
 import sys
 
 PATCHES = [  # (offset, original 8 bytes, replacement 8 bytes)

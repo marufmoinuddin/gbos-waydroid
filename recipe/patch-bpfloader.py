@@ -43,7 +43,7 @@ def main():
     with open(out_path, "wb") as f:
         f.write(data)
 
-    print(f"Successfully patched bpfloader at offset {hex(idx)} -> {out_path}")
+    print("patched bpfloader")
 
 if __name__ == "__main__":
     main()

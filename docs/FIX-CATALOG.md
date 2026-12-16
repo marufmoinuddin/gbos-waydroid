@@ -27,7 +27,7 @@ obfuscated and change between versions.
 | Phone Hub: "Looking for your nearby devices", link drops, no app streaming | [16](#16-phone-hub-never-starts-discovery), [17](#17-link-will-not-reconnect-after-a-restart), [18](#18-link-stays-on-ble-and-drops), [19](#19-app-streaming-is-refused-by-the-phone) |
 | Hardware services crash-loop or spam the log | [20](#20-dead-hardware-services) |
 | Waydroid starts but no window ever appears; container RUNNING then STOPPED within a second | [21](#21-the-first-process-dies-with-sigill-cpu-too-old) |
-| After `try.sh` the system is the old Android, or VINTF `manifest.version` errors appear | [22](#22-waydroid-init-ignores-the-images-you-installed) |
+| After `gbos-image.sh` the system is the old Android, or VINTF `manifest.version` errors appear | [22](#22-waydroid-init-ignores-the-images-you-installed) |
 | Keyboard/mouse/touch dead after restarting the input bridge; `dumpsys input` shows only "Virtual" | [24](#24-after-restarting-gb-inputbridge-keyboardmousetouch-all-stop-working) |
 | Bare wallpaper, no shelf; `pm list users` shows only `0:Owner`; Login screen is the home app | [25](#25-desktop-shows-only-a-wallpaper-no-shelf-no-launcher-owner-user-login-screen-stuck-as-home) |
 | Google sign-in: email accepted, **Next does nothing**; `fix-ui.out` shows `reading 'Ea'` | [26](#26-sign-in-next-never-reaches-the-password-screen-on-a-slow-machine-typeerror--reading-ea) |
@@ -53,7 +53,7 @@ image, with their library closure under a private path (`/system/lib64/wdinit`, 
 Googlebook's. `hwservicemanager` matters: Googlebook's is a dangling link, so without it HIDL looks unsupported and every
 HIDL vendor HAL fails. ATV's `netbpfload` tolerates the container's read-only `/proc/sys` and honours
 `ro.bpf.kver_override`; Googlebook's rejects non-LTS kernels.
-*Where:* `recipe/prep-donor.sh`, `recipe/try.sh`, `recipe/build-system-img.sh`. *Status:* verified.
+*Where:* `recipe/prep-donor.sh`, `recipe/gbos-image.sh`, `recipe/build-system-img.sh`. *Status:* verified.
 
 ### 2. Black screen, `system_server` crash loop (profcollect)
 *Symptom:* boot animation, then black; `system_server` dies every ~5 s; no network, no adb.
@@ -75,7 +75,7 @@ image needs: a dummy file bind-mounted over the read-only `/proc/sys/kernel/unpr
 treats the failed write as fatal and reboots), `cgroup:rw` (Android 17 creates its own cgroups), a writable tmpfs over
 `/metadata`, and the `bpf` capability (`netd` needs CAP_BPF). `ro.debuggable=1` and `ro.build.type=userdebug` are also lost.
 *Fix:* `restore-container-tweaks.sh` re-applies exactly those, keeping backups; `installer/gbos-doctor.py` detects it.
-*Where:* `recipe/restore-container-tweaks.sh`, `recipe/try.sh`. *Status:* verified.
+*Where:* `recipe/restore-container-tweaks.sh`, `recipe/gbos-image.sh`. *Status:* verified.
 
 ---
 
@@ -96,7 +96,7 @@ invisible, then Next doing nothing again. Several independent causes.
    a focused `<input>` that WebView 158 does not repaint here (`will-change: transform` gives each input its own compositing layer). It only injects scripts that
    are missing from the page's resource-timing entries after 8 s; earlier versions re-ran every script and broke the page's module system.
    Rule learned: never open a DevTools WebSocket while the page title is empty.
-*Where:* `recipe/bake-apps.sh`, `recipe/gb-firstboot.sh`, `recipe/fix-ui.js`, `native/unlock-signin.c`. *Status:* verified. On a slow machine see also [26](#26-sign-in-next-never-reaches-the-password-screen-on-a-slow-machine-typeerror--reading-ea) (the grace period mattered).
+*Where:* `recipe/gbos-overlay.sh`, `recipe/gb-firstboot.sh`, `recipe/fix-ui.js`, `native/unlock-signin.c`. *Status:* verified. On a slow machine see also [26](#26-sign-in-next-never-reaches-the-password-screen-on-a-slow-machine-typeerror--reading-ea) (the grace period mattered).
 
 ### 5. Play Store error 1047 and the storage crash
 *Symptoms:* every Play install failed with `InstallerException 1047` (reads like "not enough space") with hundreds of GB free;
@@ -130,7 +130,7 @@ The app hides the real error. Four stacked causes, found one at a time:
 | 4 | `createVm` fails with *getprevcon failed: Invalid argument*: `getprevcon()` reads `/proc/thread-self/attr/prev`, which AppArmor always answers with `EINVAL` | patch one instruction of a copy of `libselinux.so` so `getprevcon` reads the existing string `current` (the AppArmor label) instead of `prev` |
 
 *How the real error was found:* run the same config through the CLI (`/apex/com.android.virt/bin/vm run --name dbg --console ... config.json`), which prints the
-service-specific error text. *Where:* `recipe/bake-apps.sh` (patch 4, in-line; the base patches are `recipe/patch-libselinux-*.py`),
+service-specific error text. *Where:* `recipe/gbos-overlay.sh` (patch 4, in-line; the base patches are `recipe/patch-libselinux-*.py`),
 `recipe/zzz-googlebook-waydroid.rc`. *Status:* VM boots and guest networking works (verified); graphical guest apps, the shared folder and VM restart are untested.
 *Gotcha:* never `rm` a file from inside the container that also exists in the lower overlay layer: the whiteout hides both.
 
@@ -149,7 +149,7 @@ is `NO_PID (-1)`, which is always the answer for an in-process object. The failu
 `setMasterMute(false)` is a no-op. Cycling **true then false** makes AudioFlinger rewrite every thread. A one-shot at boot completion ran too early; the `gb-audiofix` service polls
 `dumpsys media.audio_flinger` every 5 s and cycles whenever it still reads `Master mute: on`.
 *Lesson:* a PipeWire stream only proves the connection. Verify by ear or by a non-zero signal.
-*Where:* `recipe/bake-apps.sh` (patch), `recipe/gb-audiofix.sh`, `android/audioctl_app`, `recipe/zzz-googlebook-waydroid.rc`. *Status:* verified, including across a reboot. The microphone path was
+*Where:* `recipe/gbos-overlay.sh` (patch), `recipe/gb-audiofix.sh`, `android/audioctl_app`, `recipe/zzz-googlebook-waydroid.rc`. *Status:* verified, including across a reboot. The microphone path was
 verified with a level-only probe. Unexplained log lines left alone: `invalid volume index range in the curve`, `no device found for strategy 8`.
 
 ### 9. `dex2oat` tombstones on every install
@@ -165,7 +165,7 @@ window resizes, the touch mapper is reconfigured and forgets the hover without s
 *Fix:* the check is only a sanity assertion and the code after it already synthesizes the `HOVER_EXIT`s, so one `LogMessage` severity argument in a copy of `libinputflinger.so` is changed from FATAL
 to ERROR (`mov ecx,r12d` -> `push 4; pop rcx`). Separately, `input-bridge` hard-coded a 1045-pixel Y range, so with the panel hidden the pointer vanished in the bottom strip; the
 source now uses 1080.
-*Where:* `recipe/bake-apps.sh`, `native/input-bridge.c`. *Status:* written, not verified (no recorded confirmation after the bake).
+*Where:* `recipe/gbos-overlay.sh`, `native/input-bridge.c`. *Status:* written, not verified (no recorded confirmation after the bake).
 
 ### 11. Bluetooth: simulated controller, suspended radio
 *Symptoms:* Quick Share / Fast Pair find nothing; scans return nothing.
@@ -280,7 +280,7 @@ Several vendor and system services exist for hardware that is not there and eith
 ## Found on a second machine
 
 ### 21. The first process dies with SIGILL: CPU too old
-*Symptom:* `try.sh` finishes, Waydroid reports the container RUNNING, then STOPPED within about 0.3 s. No window, empty `logcat`, no
+*Symptom:* `gbos-image.sh` finishes, Waydroid reports the container RUNNING, then STOPPED within about 0.3 s. No window, empty `logcat`, no
 tombstones (nothing is up long enough to write them).
 *Cause:* the Googlebook userland is compiled for a recent CPU baseline and uses GFNI, VAES, VPCLMULQDQ, AVX-VNNI and SHA-NI in its first
 processes. Running the dynamic linker under `gdb` on the failing machine stops at `vgf2p8affineqb` (a GFNI instruction) inside
@@ -291,13 +291,13 @@ The development laptop (13th-gen Intel) has all of them; an 8th-gen Intel (Amber
 the module passes its QEMU tests and booted GBOS to the desktop on the second machine (a Pixel Slate), slowly.
 
 ### 22. `waydroid init` ignores the images you installed
-*Symptom:* after `try.sh`, Android 13 or an A17/A13 hybrid boots: VINTF errors such as `Unrecognized manifest.version 9.0`, repeating HAL aborts.
-*Cause:* `try.sh` copied the new images to `/etc/waydroid-extra/images/` and ran `waydroid init -f` **without `-i`**. Without it Waydroid
-takes `/var/lib/waydroid/images`, which on a machine that already ran Waydroid holds the *old* images, and `bake-apps.sh` then laid Android 17
+*Symptom:* after `gbos-image.sh`, Android 13 or an A17/A13 hybrid boots: VINTF errors such as `Unrecognized manifest.version 9.0`, repeating HAL aborts.
+*Cause:* `gbos-image.sh` copied the new images to `/etc/waydroid-extra/images/` and ran `waydroid init -f` **without `-i`**. Without it Waydroid
+takes `/var/lib/waydroid/images`, which on a machine that already ran Waydroid holds the *old* images, and `gbos-overlay.sh` then laid Android 17
 overlays over an Android 13 base. The development laptop's `waydroid.cfg` already pointed at `waydroid-extra`, which hid the bug.
 Two related bugs hid the same way: `/etc/waydroid-extra/images` did not exist on a fresh machine, and `lxc_tweaks` (the cgroup, bpf-sysctl,
 `/metadata` and capability settings) was defined but never called.
-*Fix:* `waydroid init -f -i /etc/waydroid-extra/images`, `mkdir -p`, and the call. *Where:* `recipe/try.sh`. *Status:* verified
+*Fix:* `waydroid init -f -i /etc/waydroid-extra/images`, `mkdir -p`, and the call. *Where:* `recipe/gbos-image.sh`. *Status:* verified
 (the slate then initialised from the right images).
 
 ### 23. Boot stops at the boot animation: odsign aborts, `failed to get security context`
@@ -323,8 +323,8 @@ built-in "Virtual" device, although the bridge logs `created uinput device`.
 A working install shows `0:System User` (HEADLESS) plus `10:<name>`.
 *Cause:* the machine had run stock Waydroid before. `waydroid init -f` does not touch `~/.local/share/waydroid/data` (it is per-user, not under `/var/lib/waydroid`), so GBOS booted on
 the old Android 13 data and kept its full-Owner user layout. Googlebook creates its headless user 0 and real user 10 only on a fresh `/data`.
-*Fix:* move the old data aside before the first GBOS boot (`recipe/try.sh` now does: renamed to `data.before-gbos-<time>`, never deleted). To repair an existing install: stop Waydroid, rename that directory,
-start again, wait for the first boot, then set the main user and sign in (INSTALL, section 6). *Where:* `recipe/try.sh` (`set_aside_data`). *Status:* diagnosed on the second machine;
+*Fix:* move the old data aside before the first GBOS boot (`recipe/gbos-image.sh` now does: renamed to `data.before-gbos-<time>`, never deleted). To repair an existing install: stop Waydroid, rename that directory,
+start again, wait for the first boot, then set the main user and sign in (INSTALL, section 6). *Where:* `recipe/gbos-image.sh` (`set_aside_data`). *Status:* diagnosed on the second machine;
 the repair is being applied there. The docs previously claimed `waydroid init -f` wipes the data; it does not.
 
 ### 26. Sign-in: Next never reaches the password screen on a slow machine (`TypeError ... reading 'Ea'`)
@@ -356,8 +356,8 @@ script's loop starts hostapd and joins within a minute.
 with "not reachable or not booted".
 *Cause:* a fresh `/data` has no trusted keys **and** `adb_enabled=0`; Android only shows the authorization prompt while debugging is on.
 *Fix:* `recipe/gb-adb-authorize.sh` writes the sudo user's `~/.android/adbkey.pub` into `/data/misc/adb/adb_keys` and sets `adb_enabled=1`;
-`try.sh` runs it after the first boot. Run `sudo ./gb-adb-authorize.sh` from the work folder after any other reset of Android's data.
-*Where:* `recipe/fakeap/gb-fakeap.sh`, `recipe/gb-adb-authorize.sh`, `recipe/try.sh`. *Status:* both verified on a clean install.
+`gbos-image.sh` runs it after the first boot. Run `sudo ./gb-adb-authorize.sh` from the work folder after any other reset of Android's data.
+*Where:* `recipe/fakeap/gb-fakeap.sh`, `recipe/gb-adb-authorize.sh`, `recipe/gbos-image.sh`. *Status:* both verified on a clean install.
 
 ### 28. Fresh install: no codecs for apps, and a flood in the host journal
 Found by reading the logs of the first clean install. The developer's install had hand-made fixes for all three in Waydroid's writable
@@ -366,7 +366,7 @@ layer (`overlay_rw`), which `waydroid init -f` throws away; they had never been 
 *Symptom A:* apps find no video or audio codec at all (`MediaCodecList generated and serialized (56 bytes)`, i.e. an empty list).
 *Cause:* on a desktop GPU (gralloc `gbm`) Waydroid writes `debug.stagefright.ccodec=0` into `waydroid.prop`/`waydroid_base.prop`, which
 switches Codec2 off and leaves only OMX codecs. This image has no usable OMX (removed with the 32-bit OMX HAL, see the VINTF entry), so
-nothing is left. *Fix:* `try.sh` sets it to `4` (Android's default: Codec2 for everything) and `bake-apps.sh` links
+nothing is left. *Fix:* `gbos-image.sh` sets it to `4` (Android's default: Codec2 for everything) and `gbos-overlay.sh` links
 `/vendor/etc/media_codecs_c2.xml` to the vendor's software Codec2 list. Result: 96 codecs; YouTube plays through
 `c2.ffmpeg.av1.decoder` (hardware path) with sound. `gbos-doctor.py` fails if `ccodec=0` comes back (`waydroid init` or an upgrade
 rewrites the prop files).
@@ -385,7 +385,7 @@ Not fixable here (expected noise): `IptablesRestoreController ... IDLETIMER ... 
 option; mainline refuses it), `Failed to enable fs-verity` (the host filesystem backing `/data` has no fs-verity), `keystore2 ... rkpd`
 (no remote key provisioning), `WifiDataStall ... newStats: null` (the virtual radio has no link statistics), and Play services'
 `Failed to find update_engine` (no A/B system updates in a container).
-*Where:* `recipe/try.sh`, `recipe/bake-apps.sh`, `recipe/build-system-img.sh`, `installer/gbos-doctor.py`. *Status:* A verified on a clean
+*Where:* `recipe/gbos-image.sh`, `recipe/gbos-overlay.sh`, `recipe/build-system-img.sh`, `installer/gbos-doctor.py`. *Status:* A verified on a clean
 install (YouTube); B verified with the same two changes applied through the writable layer (the rebuilt image itself not booted yet).
 
 ### 29. Phone link never comes up after the cross-device app updated itself
@@ -415,10 +415,10 @@ passed the compositor minigbm's placeholder code for it (`'9997'`) instead of a 
 format as a fatal protocol error and disconnects Waydroid; Waydroid's hwcomposer thread aborts and Android restarts.
 *Fix:* the shim reads the real format from the gralloc buffer handle, sends YV12 as I420 with the U and V planes
 swapped (Mutter 48 takes NV12, P010, YUYV and YUV420, not YVU420 or NV21), and skips any frame whose format is still
-unknown or unsupported instead of sending it. `bake-apps.sh` also removes stale copies of the vendor libraries from
+unknown or unsupported instead of sending it. `gbos-overlay.sh` also removes stale copies of the vendor libraries from
 Waydroid's writable layer (it had been looking under the wrong paths, so an old shim kept shadowing every newer bake),
 and Update re-bakes when a release brings new binaries.
-*Where:* `native/hwc-waydroid-shim.c`, `recipe/bake-apps.sh`, `installer/gbos_update.py`. *Status:* verified: the app no
+*Where:* `native/hwc-waydroid-shim.c`, `recipe/gbos-overlay.sh`, `installer/gbos_update.py`. *Status:* verified: the app no
 longer restarts GBOS. Whether its video then plays is a separate question.
 
 ### 31. Touches land short of the finger

@@ -14,7 +14,7 @@ as untested rather than unsupported.
 | Kernel | a custom-built 7.2 kernel. The stock Debian 13 kernel has the options GBOS needs (as modules), but **has not been tried** |
 | Waydroid | 1.6.3 |
 | Phone | Google Pixel 7 |
-| Image | Lenovo Googlebook 15 recovery build `17.CL3B.260622.271.R1`; every binary patch is gated on its exact contents |
+| Image | Lenovo Googlebook 15 recovery build `17.CL3B.260622.301.R2`; every binary patch is gated on its exact contents |
 
 | | Second machine (fresh installs, v0.6.0-pre) |
 |---|---|
@@ -29,7 +29,7 @@ as untested rather than unsupported.
   swaps the Googlebook Android image onto a Waydroid that already runs — it does **not** set up or patch Waydroid's
   binder layer. On a distro whose stock kernel ships no binderfs (Debian, for one), that means the usual Waydroid binder
   module (e.g. the anbox-modules DKMS) must already be in place; `gbos-install.py check` says so if it is missing.
-  `try.sh` re-initialises Waydroid with the GBOS images.
+  `gbos-image.sh` re-initialises Waydroid with the GBOS images.
 * **x86-64, and a recent one.** The Googlebook image is x86-64 Android compiled for a recent CPU baseline, and there is no ARM
   host path. It uses these instruction sets **unconditionally in the first processes Android starts** (counted by
   disassembling the image's own binaries: `linker64` 24 GFNI / 38 VAES / 16 AVX-VNNI, `init` 27 / 38 / 14, `surfaceflinger`
@@ -64,7 +64,7 @@ as untested rather than unsupported.
   symbol, so `check` treats a table as present when its module exists (`x_tables`, `ip_tables`, `iptable_filter`, ...),
   not only when that symbol is set. **A trimmed custom kernel may genuinely lack the tables**, and then Android boots
   with no working network: `kernel/gbos-netfilter-legacy.py` adds them as modules, or rebuild with the `kernel-fragment`
-  options. `try.sh` loads the modules and persists that in `/etc/modules-load.d/`.
+  options. `gbos-image.sh` loads the modules and persists that in `/etc/modules-load.d/`.
 
 ### Building your own kernel for this
 

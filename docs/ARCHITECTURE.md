@@ -48,8 +48,8 @@ fetches and extracts them.
    `hwservicemanager` and `netbpfload` from the WayDroid-ATV image, with their library closure under a private path, replace
    them. `bionic` stays Googlebook's.
 4. **`build-system-img.sh`** merges the three partitions into one system-as-root erofs image, applies the file list that
-   `try.sh` assembles, disables the setup wizard and turns on `ro.debuggable`.
-5. **Vendor.** Waydroid's vendor image comes from Lineage 23.2 (Android 16). `try.sh` edits a *copy*: 64-bit-only
+   `gbos-image.sh` assembles, disables the setup wizard and turns on `ro.debuggable`.
+5. **Vendor.** Waydroid's vendor image comes from Lineage 23.2 (Android 16). `gbos-image.sh` edits a *copy*: 64-bit-only
    ABI properties, the audio HAL as passthrough, and two null-dereference fixes in the hardware composer.
 
 ## Persistence: where changes live
@@ -58,12 +58,12 @@ This decides whether something survives a rebuild or a reset.
 
 | Layer | Host path | Survives | Written by |
 |---|---|---|---|
-| system image | `/etc/waydroid-extra/images/system.img` | until `try.sh` | `try.sh` |
-| **lower overlay** | `/var/lib/waydroid/overlay` | reboots, `try.sh`, data resets | `bake-apps.sh` |
+| system image | `/etc/waydroid-extra/images/system.img` | until `gbos-image.sh` | `gbos-image.sh` |
+| **lower overlay** | `/var/lib/waydroid/overlay` | reboots, `gbos-image.sh`, data resets | `gbos-overlay.sh` |
 | **upper overlay** | `/var/lib/waydroid/overlay_rw` | normal reboots only | Android, at run time |
 | **`/data`** | `~/.local/share/waydroid/data` | normal reboots | Android, accounts, apps |
 
-A file in the upper overlay **shadows** the same file in the lower one. `bake-apps.sh` deletes stale upper copies of
+A file in the upper overlay **shadows** the same file in the lower one. `gbos-overlay.sh` deletes stale upper copies of
 the files it installs for exactly that reason; when a baked fix "does nothing", compare the file's checksum on the device
 with the repository's.
 
@@ -145,6 +145,6 @@ The reason behind each patch and workaround, in the order a person debugging wou
 
 * **Bring your own image.** No third-party binary is stored here; inputs are pinned by sha256.
 * **Patch by pattern, assert before writing.** A patch that does not find exactly the bytes it expects refuses to run.
-* **Reversible.** `bake-apps.sh --remove`, `install-host.sh --remove`, `gbos-gpu disable` each undo their own changes;
+* **Reversible.** `gbos-overlay.sh --remove`, `install-host.sh --remove`, `gbos-gpu disable` each undo their own changes;
   the optional GPU mode restores the exact previous values.
 * **Optional means optional.** The GPU mode and the Bluetooth bridge are separate installs that nothing else depends on.

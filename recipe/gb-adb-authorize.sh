@@ -7,7 +7,7 @@
 # Android only shows the "Allow USB debugging?" prompt while debugging is on, so on a fresh install the prompt never
 # appears and `adb connect` stays "unauthorized" forever; every Phone Hub script then fails at its first step.
 # This writes your user's adb public key into the container's /data/misc/adb/adb_keys and turns debugging on.
-# try.sh runs it after the first boot; run it yourself after anything else that resets Android's data.
+# gbos-image.sh runs it after the first boot; run it yourself after anything else that resets Android's data.
 #
 # Security: this trusts exactly one key, the one in ~/.android/adbkey.pub of the user who ran sudo. adb into the
 # container is root (userdebug build); gb-lan.sh keeps port 5555 closed on the LAN-facing interface.

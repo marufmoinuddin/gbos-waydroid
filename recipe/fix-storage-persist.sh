@@ -19,11 +19,11 @@
 #
 # Everything is written into the Waydroid overlay (overlay_rw), NOT /data, so the
 # signed-in Google account and the sideloaded WebView are untouched, and it persists
-# across a normal reboot. Do NOT run try.sh (that rebuilds /data and wipes sign-in).
+# across a normal reboot. Do NOT run gbos-image.sh (that rebuilds /data and wipes sign-in).
 #
 # Usage:  sudo bash fix-storage-persist.sh      then clean shutdown + start Waydroid.
 set -e
-# Write into BOTH overlay layers: "overlay" (persistent; survives `waydroid init -f` / try.sh, which deletes
+# Write into BOTH overlay layers: "overlay" (persistent; survives `waydroid init -f` / gbos-image.sh, which deletes
 # overlay_rw) and "overlay_rw" (the writable upper layer, if it exists right now).
 TARGETS="/var/lib/waydroid/overlay /var/lib/waydroid/overlay_rw"
 LOOP=/dev/block/loop63            # high, won't collide with Waydroid's apex loops

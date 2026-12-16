@@ -84,7 +84,7 @@ service netd /system/bin/netd
 
 # Android 17's libprocessgroup puts processes under /sys/fs/cgroup/{system,apps}/uid_N, which
 # Android 17's init normally creates; the Android 16 init we run uses the flat layout. Create
-# them here (needs the container's cgroup subtree mounted read-write, see try.sh).
+# them here (needs the container's cgroup subtree mounted read-write, see gbos-image.sh).
 on early-init
     mkdir /sys/fs/cgroup/system 0775 system system
     mkdir /sys/fs/cgroup/apps 0775 system system
@@ -227,7 +227,7 @@ on property:sys.boot_completed=1
 
 # First-boot provisioning: mark device/users set up and disable the desktop setup wizard so we land on
 # the launcher, not the first-run flow. Runs once at boot_completed (settings/pm need the framework up).
-# /data is rebuilt each try.sh, so this re-applies every boot. See gb-firstboot.sh.
+# /data is rebuilt each gbos-image.sh, so this re-applies every boot. See gb-firstboot.sh.
 service gb-firstboot /system/bin/sh /system/bin/gb-firstboot.sh
     class main
     user root
@@ -315,7 +315,7 @@ on zygote-start
 # before AudioFlinger ever initializes -> media.audio_flinger never registers -> AudioService.<init>
 # hangs 65s in muteMicrophone() -> Watchdog kills system_server. Run it as root with no capability/
 # rtprio lines (root already holds the caps the container grants); it then reaches onFirstRef and
-# brings up AudioFlinger via the passthrough audio HAL (see try.sh manifest rewrite).
+# brings up AudioFlinger via the passthrough audio HAL (see gbos-image.sh manifest rewrite).
 service audioserver /system/bin/audioserver
     override
     class core

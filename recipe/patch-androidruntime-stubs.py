@@ -8,7 +8,7 @@
 #   0x212fa0  getGpuPrivateMemoryKb()    -> return 0      (48 31 c0 c3)
 #       Both read the gpu_mem BPF map, which is not loaded in the container, and abort when it is missing.
 #
-# Offsets are for the Googlebook libandroid_runtime.so of build 17.CL3B.260622.271.R1 (3143656 bytes);
+# Offsets are for the Googlebook libandroid_runtime.so of build 17.CL3B.260622.271.R1 (unchanged in .301.R2) (3143656 bytes);
 # the original bytes are checked at every site before anything is written.
 import sys
 

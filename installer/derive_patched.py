@@ -21,8 +21,8 @@ import tempfile
 #   source: ("erofs", path)  or  ("apex", apex path in system_a, path in the apex payload)
 #   steps : ("inplace", script)  runs  script FILE
 #           ("srcdst",  script)  runs  script SRC DST
-# Hashes were produced by running exactly these steps on build 17.CL3B.260622.271.R1 and matching them
-# against the files of a working system (see recipe/PATCHES.md).
+# Hashes were produced by running exactly these steps on build 17.CL3B.260622.301.R2. The patched code was compared
+# with what the same steps produce on 17.CL3B.260622.271.R1, which ran as a working system (see recipe/PATCHES.md).
 OUTPUTS = {
     "libselinux-gb.so": (("erofs", "/system/lib64/libselinux.so"),
                          [("inplace", "patch-libselinux-base.py"), ("inplace", "patch-libselinux-ctx.py")],
@@ -45,22 +45,22 @@ OUTPUTS = {
                   "1849dfa1de854e258304de8a4ebc71b50d544d169bfd92149a5a548b94b25f8b"),
     "libbluetooth_jni-gb.so": (("apex", "/system/apex/com.google.android.bt.apex", "/lib64/libbluetooth_jni.so"),
                                [("srcdst", "patch-bt-alarm.py")],
-                               "315ca6b3bfb19c00c3540fa6f174b040c7f9b0b8f23bb04da47737ab33d0020d"),
+                               "adfecb6dcf0a6d90f347ee959d0eb4a9d10d2f1b7f7978d38b2a55520eededc2"),
     "vold_prepare_subdirs-gb": (("erofs", "/system/bin/vold_prepare_subdirs"),
                                 [("srcdst", "patch-vold-subdirs.py")],
-                                "c9cbbf8180ae6aa9f4933aff6040b04ef3c664839235cef03435e1f0df8bb5d4"),
-    # Unpatched stock inputs that bake-apps.sh patches itself (in-line); no steps, only extraction + pin.
+                                "465d8b17939b8069328614e47d6569a0448c421db2750a0cb681d282b115c547"),
+    # Unpatched stock inputs that gbos-overlay.sh patches itself (in-line); no steps, only extraction + pin.
     "libaudiohal-7.1.orig.so": (("erofs", "/system/lib64/libaudiohal@7.1.so"), [],
                                 "0e87e32567a9df8e7a047804160e7058b19bcf15861c90be5f2aa74f181b4fa5"),
     "libinputflinger.orig.so": (("erofs", "/system/lib64/libinputflinger.so"), [],
-                                "e27014ec1e2e4d611cdd6df2c1175d86d679d1353ee970f190e831953fbcb3e4"),
+                                "155021cdecf3288e7454d721d47a6d3bd2ff6d58830602bf9399f08b367fda39"),
     "bpfloader-gb": (("erofs", "/system/bin/bpfloader"),
                      [("srcdst", "patch-bpfloader.py")],
                      "029390bb0ecaf2918038a221e60beae95420df9876e1fc27367aad0583f85ba2"),
     # Needs java + smali/baksmali 2.5.2 in --tools (rewrites classes.dex; reproducible single-threaded).
     "services-gb.jar": (("erofs", "/system/framework/services.jar"),
                         [("srcdst", "patch-services-cdm-race.py")],
-                        "78faf05fdd18325f7ae464050f30456ed5cd33dc92823955654af2618abf7380"),
+                        "7e0f2dc8b0c909cbd775703c4b6a4e981691c988f1e078302df557b8de2e3c60"),
 }
 
 
