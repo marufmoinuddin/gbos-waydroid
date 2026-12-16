@@ -24,6 +24,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -42,6 +43,19 @@ def _default_data():
 
 
 DEFAULT_DATA = _default_data()
+SESSION_CONF = "/var/lib/waydroid/lxc/waydroid/config_session"
+
+
+def find_data_dir(conf, session_conf=SESSION_CONF):
+    """Where the container's /data/local/tmp is on the host. Under systemd there is no user in the environment, so ask
+    Waydroid: the running session's lxc config names the data dir it mounted. DATA_DIR in the config file still wins."""
+    if conf.get("DATA_DIR"):
+        return conf["DATA_DIR"]
+    try:
+        m = re.search(r"^lxc\.mount\.entry\s*=\s*(/\S+)\s+data\s+none\s", open(session_conf).read(), re.M)
+    except OSError:
+        m = None
+    return m.group(1) + "/local/tmp" if m else DEFAULT_DATA
 LINK = "gblan0"
 CONTAINER_IF = "eth1"
 
@@ -227,12 +241,13 @@ def plan(conf):
     if up:
         net = ipaddress.ip_network("%s/%d" % (up[1], up[2]), strict=False)
         print("subnet:", net, " state file:", load_state() or "none")
-        print("DATA_DIR:", conf.get("DATA_DIR", DEFAULT_DATA), "exists" if os.path.isdir(conf.get("DATA_DIR", DEFAULT_DATA)) else "MISSING")
+        d = find_data_dir(conf)
+        print("DATA_DIR:", d, "exists" if os.path.isdir(d) else "MISSING")
     print("ipvlan module:", "loaded" if os.path.isdir("/sys/module/ipvlan") else "not loaded (will be modprobe'd)")
 
 
 def run(conf):
-    data_dir = conf.get("DATA_DIR", DEFAULT_DATA)
+    data_dir = find_data_dir(conf)
     lan_only = conf.get("GATEWAY_MODE", "none") != "full"
     cur = None                                       # {"parent","ip","pid","body"} of the configuration in place
     while True:
@@ -248,6 +263,7 @@ def run(conf):
                         pass
                 cur = None
             if cur is None and up and pid:
+                data_dir = find_data_dir(conf)       # per session: it can belong to another user than last time
                 parent, my_ip, prefix, gw = up
                 st = load_state()
                 ip = choose_ip(parent, my_ip, prefix, gw, st, conf)
