@@ -1380,8 +1380,9 @@ def cmd_prepare(a):
         need_file(rec, lock["googlebook_recovery"], D)
         run([sys.executable, os.path.join(HERE, "extract_recovery.py"), rec, "--extract"] + parts + ["--out", W])
         st.mark("recovery", key)
-    with open(os.path.join(W, "gbos-base.id"), "w") as f:      # which build this folder's patched files belong to
-        f.write(key + "\n")
+    import gbos_update
+    with open(os.path.join(W, "gbos-base.id"), "w") as f:      # which images this folder builds, and its patches fit
+        f.write(gbos_update.base_id(key, lock["waydroid_atv_vendor"]["sha"]) + "\n")
 
     # 2) the Android 16 donor, Lineage vendor image and the upstream WebView
     atv16 = os.path.join(W, "atv16", "system.img")

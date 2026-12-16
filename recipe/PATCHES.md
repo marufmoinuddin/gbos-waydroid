@@ -23,7 +23,7 @@ so it does not depend on an exact build.
 | `libbluetooth_jni.so` | `system_a`: `/system/apex/com.google.android.bt.apex` -> `apex_payload.img` (erofs) -> `/lib64/libbluetooth_jni.so` | `patch-bt-alarm.py SRC DST` | **exact** |
 | `services.jar` (installed by `gbos-overlay.sh` into the overlay) | `system_a`: `/system/framework/services.jar` | `patch-services-cdm-race.py SRC DST` (baksmali/smali 2.5.2, single-threaded: reproducible) | **exact** (reproducible: two runs give the same bytes). The same code has run on the developer's install since 2026-11-29 (that copy came from an earlier multi-threaded build: same classes, different dex ordering). Two methods change. `DevicePresenceProcessor.setOnDevicePresenceEventListener` replays present devices over copies of the presence sets and catches a `ConcurrentModificationException` instead of crashing system_server on a Cross-Device reconnect. `AssociationStore.broadcastChange` runs its `RemoteCallbackList.broadcast()` under a lock on that list, so two association changes at once no longer throw "beginBroadcast() called while already in a broadcast" back at (and crash) the Cross-Device app; the listener interface is oneway, so the lock is held only while the calls are queued. Disassembling the rest of `classes.dex` gives the same code; the only textual difference is 27 `static final boolean` fields losing an explicit `= false` (the same value). The other 66 jar entries are byte-identical. The image's `services.odex` no longer matches, so ART uses the JIT for it. |
 | `hwcomposer.waydroid.so` | Lineage 23.2 vendor image: `/lib64/hw/hwcomposer.waydroid.so` | `patch-hwcomposer-nullbuf.py`, `patch-hwcomposer-createbuf.py` (both run inside `gbos-image.sh`) | **pattern/offset**, runs in `gbos-image.sh` |
-| `libaudiohal@7.1.so`, `libinputflinger.so` | `system_a`: `/system/lib64/` | in-line Python in `gbos-overlay.sh` | the originals are byte-identical to the `.orig` files the working system uses |
+| `libinputflinger.so` | `system_a`: `/system/lib64/` | in-line Python in `gbos-overlay.sh` | the original is byte-identical to the `.orig` file the working system uses |
 | `input-bridge` | built from `native/input-bridge.c` | none (source fixed; range follows `waydroid.display_width/height`, then `persist.gbos.display`, then 1920x1080) | the earlier rebuild with the same default was instruction-identical to the working binary; following the live size is new (2026-12-07) and has not been run on a device yet |
 
 ## Why `libselinux` needed a new script
@@ -58,8 +58,8 @@ For the symptom each patch removes, see [docs/FIX-CATALOG.md](../docs/FIX-CATALO
 
 ## Closed
 
-- The in-line `gbos-overlay.sh` patches (`libselinux` getprevcon, `libaudiohal@7.1`, `libinputflinger`) get their inputs from
-  the installer: `libaudiohal-7.1.orig.so` and `libinputflinger.orig.so` are stock `system_a` files (sha256-pinned in
+- The in-line `gbos-overlay.sh` patches (`libselinux` getprevcon, `libinputflinger`) get their inputs from
+  the installer: `libinputflinger.orig.so` is a stock `system_a` file (sha256-pinned in
   `derive_patched.py`); `libselinux.orig.so` is a copy of the derived `libselinux-gb.so`.
 - `input-bridge`: the release `gbos-overlay.sh` installs the rebuilt binary instead of byte-patching an old one.
 - `vendor.waydroid.task@1.0-*` (the Waydroid task HAL): taken from the ATV Android 16 `system.img`

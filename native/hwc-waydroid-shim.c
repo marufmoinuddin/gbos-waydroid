@@ -30,6 +30,10 @@
  *      The real format the allocator picked is read from the gralloc handle; YV12 (YVU420,
  *      which Mutter 48 does not take) goes out as I420 (YUV420) with the U and V planes
  *      swapped, the same picture; anything still unknown or unsupported is skipped.
+ *
+ * One binary serves both vendor images: Lineage 23.2 (Android 16) and Lineage 24.0 (Android 17). In 24.0 the two
+ * buffer constructors take a wl_conn* where 23.2 takes a display*, fields of `display` have moved, and buffer::~buffer()
+ * checks for a NULL wl_buffer itself. Which one this is gets decided by the symbols the loaded hwcomposer exports.
  */
 
 #define _GNU_SOURCE
@@ -154,12 +158,37 @@ static void gbos_hwc_init(void) {
     ALOGI("loaded into composer pid=%d", (int)getpid());
 }
 
-static void *resolve_hwc_sym(const char *sym) {
-    void *fn = NULL;
+static void *hwc_handle(void) {
     void *hwc_lib = dlopen("/vendor/lib64/hw/hwcomposer.waydroid.so", RTLD_NOLOAD | RTLD_LOCAL);
     if (!hwc_lib) {
         hwc_lib = dlopen("hwcomposer.waydroid.so", RTLD_NOLOAD | RTLD_LOCAL);
     }
+    return hwc_lib;
+}
+
+#define SYM_DMABUF_23 "_Z23create_dmabuf_wl_bufferP7displayRK15buffer_metadataiiiimPK13native_handle"
+#define SYM_DMABUF_24 "_Z23create_dmabuf_wl_bufferP7wl_connRK15buffer_metadataiiiimPK13native_handle"
+#define SYM_SHM_23 "_Z20create_shm_wl_bufferP7displayRK15buffer_metadataPK13native_handle"
+#define SYM_SHM_24 "_Z20create_shm_wl_bufferP7wl_connRK15buffer_metadataPK13native_handle"
+
+/* true in Lineage 24.0's hwcomposer. Only meaningful once hwcomposer.waydroid.so is loaded, so it is asked from inside
+ * the hooks (which only that library calls), never from the constructor. */
+static bool is_hwc_24(void) {
+    static int cached = 0;                  /* 0 unknown, 1 = 23.2, 2 = 24.0 */
+    int v = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+    if (v == 0) {
+        void *lib = hwc_handle();
+        if (!lib) return false;
+        v = dlsym(lib, SYM_SHM_24) ? 2 : 1;
+        __atomic_store_n(&cached, v, __ATOMIC_RELEASE);
+        ALOGI("hwcomposer build: %s", v == 2 ? "Lineage 24.0" : "Lineage 23.2");
+    }
+    return v == 2;
+}
+
+static void *resolve_hwc_sym(const char *sym) {
+    void *fn = NULL;
+    void *hwc_lib = hwc_handle();
     if (hwc_lib) {
         fn = dlsym(hwc_lib, sym);
     }
@@ -304,12 +333,12 @@ void *wl_proxy_marshal_array_flags(void *proxy, uint32_t opcode, const void *int
     return real_fn(proxy, opcode, interface, version, flags, args);
 }
 
-__attribute__((visibility("default")))
-void **_Z23create_dmabuf_wl_bufferP7displayRK15buffer_metadataiiiimPK13native_handle(
+static void **guarded_create_dmabuf(
+    const char *real_sym, create_dmabuf_fn_t *real_slot,
     void **sret, void *dpy, const buffer_metadata_c_t *meta,
     int prime_fd, int drm_format, int stride,
     int offset, uint64_t modifier, const native_handle_c_t *handle) {
-    static create_dmabuf_fn_t real_fn = NULL;
+    create_dmabuf_fn_t real_fn = *real_slot;
 
     uint32_t fmt = (uint32_t)drm_format;     /* what the compositor will be told (see 7. above) */
     bool swap_uv = false;
@@ -454,8 +483,8 @@ void **_Z23create_dmabuf_wl_bufferP7displayRK15buffer_metadataiiiimPK13native_ha
     }
 
     if (!real_fn) {
-        real_fn = (create_dmabuf_fn_t)resolve_hwc_sym(
-            "_Z23create_dmabuf_wl_bufferP7displayRK15buffer_metadataiiiimPK13native_handle");
+        real_fn = (create_dmabuf_fn_t)resolve_hwc_sym(real_sym);
+        *real_slot = real_fn;
         if (!real_fn) {
             g_dmabuf_tls.active = false;
             *sret = NULL;
@@ -469,10 +498,30 @@ void **_Z23create_dmabuf_wl_bufferP7displayRK15buffer_metadataiiiimPK13native_ha
 }
 
 __attribute__((visibility("default")))
-void **_Z20create_shm_wl_bufferP7displayRK15buffer_metadataPK13native_handle(
+void **_Z23create_dmabuf_wl_bufferP7displayRK15buffer_metadataiiiimPK13native_handle(
+    void **sret, void *dpy, const buffer_metadata_c_t *meta,
+    int prime_fd, int drm_format, int stride,
+    int offset, uint64_t modifier, const native_handle_c_t *handle) {
+    static create_dmabuf_fn_t real_fn = NULL;
+    return guarded_create_dmabuf(SYM_DMABUF_23, &real_fn, sret, dpy, meta,
+                                 prime_fd, drm_format, stride, offset, modifier, handle);
+}
+
+__attribute__((visibility("default")))
+void **_Z23create_dmabuf_wl_bufferP7wl_connRK15buffer_metadataiiiimPK13native_handle(
+    void **sret, void *conn, const buffer_metadata_c_t *meta,
+    int prime_fd, int drm_format, int stride,
+    int offset, uint64_t modifier, const native_handle_c_t *handle) {
+    static create_dmabuf_fn_t real_fn = NULL;
+    return guarded_create_dmabuf(SYM_DMABUF_24, &real_fn, sret, conn, meta,
+                                 prime_fd, drm_format, stride, offset, modifier, handle);
+}
+
+static void **guarded_create_shm(
+    const char *real_sym, create_shm_fn_t *real_slot,
     void **sret, void *dpy, const buffer_metadata_c_t *meta,
     const native_handle_c_t *handle) {
-    static create_shm_fn_t real_fn = NULL;
+    create_shm_fn_t real_fn = *real_slot;
 
     bool valid_fmt = meta && (meta->format == 1U || meta->format == 2U || meta->format == 5U);
     if (!handle || !meta || meta->w0 == 0 || meta->w1 == 0 || !valid_fmt) {
@@ -488,8 +537,8 @@ void **_Z20create_shm_wl_bufferP7displayRK15buffer_metadataPK13native_handle(
     }
 
     if (!real_fn) {
-        real_fn = (create_shm_fn_t)resolve_hwc_sym(
-            "_Z20create_shm_wl_bufferP7displayRK15buffer_metadataPK13native_handle");
+        real_fn = (create_shm_fn_t)resolve_hwc_sym(real_sym);
+        *real_slot = real_fn;
         if (!real_fn) {
             *sret = NULL;
             return sret;
@@ -500,12 +549,28 @@ void **_Z20create_shm_wl_bufferP7displayRK15buffer_metadataPK13native_handle(
 }
 
 __attribute__((visibility("default")))
+void **_Z20create_shm_wl_bufferP7displayRK15buffer_metadataPK13native_handle(
+    void **sret, void *dpy, const buffer_metadata_c_t *meta,
+    const native_handle_c_t *handle) {
+    static create_shm_fn_t real_fn = NULL;
+    return guarded_create_shm(SYM_SHM_23, &real_fn, sret, dpy, meta, handle);
+}
+
+__attribute__((visibility("default")))
+void **_Z20create_shm_wl_bufferP7wl_connRK15buffer_metadataPK13native_handle(
+    void **sret, void *conn, const buffer_metadata_c_t *meta,
+    const native_handle_c_t *handle) {
+    static create_shm_fn_t real_fn = NULL;
+    return guarded_create_shm(SYM_SHM_24, &real_fn, sret, conn, meta, handle);
+}
+
+__attribute__((visibility("default")))
 void _ZN6bufferD2Ev(void *buf) {
     static buffer_dtor_fn_t real_dtor = NULL;
     if (!buf) return;
 
     void *wl_buf = *(void **)buf;
-    if (wl_buf == NULL) {
+    if (wl_buf == NULL && !is_hwc_24()) {     /* 24.0 handles this itself, and its fields are elsewhere */
         if (g_dtor_warn_count < 25) {
             g_dtor_warn_count++;
             ALOGW("guarded buffer::~buffer with NULL wl_buffer (buf=%p)", buf);
@@ -536,8 +601,9 @@ void _Z10do_hotplugP7display(void *dpy) {
     static do_hotplug_fn_t real_fn = NULL;
 
     if (dpy && prop_is_true("persist.waydroid.multi_windows")) {
-        int32_t w = *(const int32_t *)((const char *)dpy + 0x2b0);
-        int32_t h = *(const int32_t *)((const char *)dpy + 0x2b4);
+        size_t off = is_hwc_24() ? 0x2f8 : 0x2b0;          /* display::width, then display::height */
+        int32_t w = *(const int32_t *)((const char *)dpy + off);
+        int32_t h = *(const int32_t *)((const char *)dpy + off + 4);
         pthread_mutex_lock(&g_hotplug_mu);
         if (g_last_hotplug_w == w && g_last_hotplug_h == h && w > 0 && h > 0) {
             int cnt = ++g_hotplug_skip_count;

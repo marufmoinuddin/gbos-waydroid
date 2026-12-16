@@ -12,7 +12,7 @@ GBOS running. The rest of this page is mostly about GBOS itself.
 ┌────────────────────────────────────────────────────────────┐          ┌─────────────────────┐
 │ Waydroid (LXC) ── container: GBOS Android 17               │          │ Cross-device        │
 │   system  = Googlebook system_a + system_ext_a + product_a │          │ services (Google)   │
-│   vendor  = Lineage 23.2 vendor image (patched copy)       │◄─ BLE ──►│                     │
+│   vendor  = Lineage 24.0 vendor image (patched copy)       │◄─ BLE ──►│                     │
 │   init/libs = Android 16 donor (WayDroid-ATV)              │◄─ LAN ──►│ GBOS Cast app       │
 │   + overlay (our scripts, apps, patched libs)              │  video   │  (screen → PC,      │
 │                                                            │          │  notifications)     │
@@ -49,8 +49,9 @@ fetches and extracts them.
    them. `bionic` stays Googlebook's.
 4. **`build-system-img.sh`** merges the three partitions into one system-as-root erofs image, applies the file list that
    `gbos-image.sh` assembles, disables the setup wizard and turns on `ro.debuggable`.
-5. **Vendor.** Waydroid's vendor image comes from Lineage 23.2 (Android 16). `gbos-image.sh` edits a *copy*: 64-bit-only
-   ABI properties, the audio HAL as passthrough, and two null-dereference fixes in the hardware composer.
+5. **Vendor.** Waydroid's vendor image comes from Lineage 24.0 (Android 17). `gbos-image.sh` edits a *copy*: 64-bit-only
+   ABI properties and two null-dereference fixes in the hardware composer. The audio HAL is the image's own AIDL one,
+   which talks to the host's PulseAudio.
 
 ## Persistence: where changes live
 

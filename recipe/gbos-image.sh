@@ -64,7 +64,7 @@ stop_gbos() {
 
 save_current() {
   local need=0 free p kb
-  for p in "$IMAGES/system.img" "$WD/overlay" "$WD/overlay_rw" "$DATA"; do
+  for p in "$IMAGES/system.img" "$IMAGES/vendor.img" "$WD/overlay" "$WD/overlay_rw" "$DATA"; do
     [ -e "$p" ] || continue
     kb="$(du -skx "$p" | cut -f1)"; need=$((need + kb))
   done
@@ -77,6 +77,7 @@ save_current() {
   rm -rf "$PREV.partial"
   mkdir -m 700 "$PREV.partial" || exit 1
   { cp -a "$IMAGES/system.img" "$PREV.partial/system.img" \
+    && { [ ! -f "$IMAGES/vendor.img" ] || cp -a "$IMAGES/vendor.img" "$PREV.partial/vendor.img"; } \
     && { [ ! -f "$IMAGES/system.img.base" ] || cp -a "$IMAGES/system.img.base" "$PREV.partial/system.img.base"; } \
     && { [ ! -d "$WD/overlay" ] || cp -a "$WD/overlay" "$PREV.partial/overlay"; } \
     && { [ ! -d "$WD/overlay_rw" ] || cp -a "$WD/overlay_rw" "$PREV.partial/overlay_rw"; } \
@@ -86,7 +87,7 @@ save_current() {
 
 rollback() {
   [ -f "$PREV/system.img" ] || { echo "There is no saved GBOS to go back to ($PREV)."; exit 1; }
-  echo "This puts back the GBOS from before the upgrade: system image, overlay and Android data."
+  echo "This puts back the GBOS from before the upgrade: system and vendor image, overlay and Android data."
   echo "Anything done inside GBOS since the upgrade is set aside, not kept in use."
   confirm rollback
   stop_gbos
@@ -94,6 +95,10 @@ rollback() {
   local stamp; stamp="$(date +%Y%m%d-%H%M%S)"
   cp -a "$PREV/system.img" "$IMAGES/system.img.new" && mv -f "$IMAGES/system.img.new" "$IMAGES/system.img" \
     || { echo "could not put the system image back"; exit 1; }
+  if [ -f "$PREV/vendor.img" ]; then
+    { cp -a "$PREV/vendor.img" "$IMAGES/vendor.img.new" && mv -f "$IMAGES/vendor.img.new" "$IMAGES/vendor.img"; } \
+      || { echo "could not put the vendor image back"; exit 1; }
+  fi
   if [ -f "$PREV/system.img.base" ]; then cp -a "$PREV/system.img.base" "$IMAGES/system.img.base"; else rm -f "$IMAGES/system.img.base"; fi
   local d
   for d in overlay overlay_rw; do
@@ -171,7 +176,7 @@ fi
 # A rebuild runs `waydroid init -f` (which deletes the writable overlay) and moves your old Android data aside (kept, renamed).
 # Make that a decision, not an accident. Set GBOS_YES=1 for unattended use.
 if [ -n "${UPGRADE:-}" ]; then
-  echo "This replaces GBOS's system image with the one in this folder and keeps your accounts, apps and data."
+  echo "This replaces GBOS's system and vendor images with the ones in this folder and keeps your accounts, apps and data."
   echo "The current GBOS is saved first:  sudo ./gbos-image.sh rollback  puts it back."
   confirm upgrade
 elif [ -z "${NOBUILD:-}" ]; then
@@ -207,10 +212,9 @@ for f in "$STAGE"/bin/* "$STAGE"/sysext-bin/* "$STAGE"/lib/*.so; do
 done
 export INIT_FROM="$STAGE/bin/init"
 export INIT_LIBDIR="$STAGE/lib"
-# Waydroid's init.waydroid.rc overrides vendor.audio-hal with the 32-bit android.hardware.audio.service
-# plus "onrestart restart audioserver"; being in /system it wins over the vendor rc, so its exec failure
-# SIGKILLs audioserver every cycle. Audio runs in-process (passthrough manifest), so swap that block for
-# a disabled no-op.
+# Waydroid's init.waydroid.rc defines vendor.audio-hal as the old HIDL audio service, plus "onrestart restart
+# audioserver". The vendor image has no such service (its audio HAL is vendor.audio-hal-aidl, from an APEX), so the
+# exec would fail and SIGKILL audioserver every cycle: swap that block for a disabled no-op.
 awk '
   /^service vendor\.audio-hal /{print "service vendor.audio-hal /system/bin/true\n    override\n    class hal\n    user root\n    oneshot\n    disabled"; skip=1; next}
   skip && /^$/{skip=0}
@@ -296,15 +300,90 @@ EXTRA_FILES="$EXTRA_FILES $W/atv16/root/system/etc/bpf/bpfRingbufProg.bpf:system
 EXTRA_FILES="$EXTRA_FILES $W/atv16/root/system/etc/bpf/memevents/bpfMemEventsTest.bpf:system/etc/bpf/memevents/bpfMemEventsTest.bpf:644"
 export EXTRA_FILES
 
+# Vendor: Waydroid's image advertises 32-bit x86 (abilist32=x86, ro.zygote=zygote64_32), but the Googlebook system is
+# 64-bit only. build_vendor patches a copy (vendor-gb.img; the original is untouched) and install_vendor puts it in place.
+build_vendor() {
+  local img="$W/vendor-gb.img" tmp="$W/stage-vendor"
+  rm -rf "$tmp"; mkdir -p "$tmp"
+  cp "$W/vendor.img" "$img"
+  # The stock vendor image is packed with zero free blocks, so any edit fails with ENOSPC. Grow the
+  # copy by 32 MiB (file first, then the ext4 fs to fill it) before editing. Waydroid mounts vendor
+  # read-only, so the extra slack is harmless.
+  truncate -s +32M "$img"
+  e2fsck -fy "$img" >/dev/null 2>&1
+  resize2fs "$img" >/dev/null 2>&1 || { echo "vendor image resize failed"; return 1; }
+  # debugfs proved unreliable for multiple file rewrites in one ext4 image (the 3rd write silently kept the old
+  # content). gbos-image.sh runs as root, so loop-mount the image and edit with normal tools instead. Each file is
+  # rewritten in place via `cat tmp > file`, which keeps the original inode, mode and security.selinux xattr.
+  local mnt; mnt="$(mktemp -d)"
+  mount -o loop "$img" "$mnt" || { echo "vendor loop mount failed"; rmdir "$mnt"; return 1; }
+
+  # 1) build.prop: force 64-bit-only.
+  sed -e 's/^ro.vendor.product.cpu.abilist=.*/ro.vendor.product.cpu.abilist=x86_64,arm64-v8a/' \
+      -e 's/^ro.vendor.product.cpu.abilist32=.*/ro.vendor.product.cpu.abilist32=/' \
+      -e 's/^ro.zygote=.*/ro.zygote=zygote64/' "$mnt/build.prop" > "$tmp/build.prop"
+  cat "$tmp/build.prop" > "$mnt/build.prop"
+
+  # 2) ODM build.prop: this is the real source of the lingering 32-bit x86 ABI. ODM has the highest
+  # property precedence (odm > vendor > system), so its ro.odm.product.cpu.abilist32=x86 wins and makes
+  # ro.product.cpu.abilist32=x86. Then ZygoteProcess.bootCompleted() tries to notify an x86 (32-bit)
+  # zygote that doesn't exist on this 64-bit-only system -> "Unsupported zygote ABI: x86" FATAL right at
+  # "Boot is finished". Strip x86 here too.
+  if [ -f "$mnt/odm/etc/build.prop" ]; then
+    sed -e 's/^ro.odm.product.cpu.abilist=.*/ro.odm.product.cpu.abilist=x86_64,arm64-v8a/' \
+        -e 's/^ro.odm.product.cpu.abilist32=.*/ro.odm.product.cpu.abilist32=/' \
+        "$mnt/odm/etc/build.prop" > "$tmp/odm.prop"
+    cat "$tmp/odm.prop" > "$mnt/odm/etc/build.prop"
+  fi
+
+  # 3) hwcomposer null-buffer crash: Waydroid's composer@2.1 SIGSEGVs in get_buffer_metadata_cros when a
+  # layer has no backing buffer (hit during scroll/cursor compositing) -> the whole container reboots.
+  # Patch in a null check so it returns empty metadata instead of dereferencing null. The python script
+  # verifies the exact bytes before patching, so it is a no-op on a build it does not know. See
+  # patch-hwcomposer-nullbuf.py.
+  if [ -f "$mnt/lib64/hw/hwcomposer.waydroid.so" ]; then
+    python3 "$W/patch-hwcomposer-nullbuf.py" "$mnt/lib64/hw/hwcomposer.waydroid.so" || echo "WARNING: a crash fix for the display composer did not apply to this vendor image. GBOS will start, but may drop back to the boot logo while scrolling."
+    # Second null-deref in the same buffer-less-layer path: create_buffer_cros+12 reads [null+0x5c].
+    # disable_hwc_overlays=1 does NOT prevent it (confirmed: still crashes intermittently during webview
+    # compositing -> composer SIGSEGV -> SurfaceFlinger restart = "crash to boot logo"). See
+    # patch-hwcomposer-createbuf.py.
+    python3 "$W/patch-hwcomposer-createbuf.py" "$mnt/lib64/hw/hwcomposer.waydroid.so" || echo "WARNING: a crash fix for the display composer did not apply to this vendor image. GBOS will start, but may drop back to the boot logo at random."
+  else
+    echo "WARN: hwcomposer.waydroid.so not found in vendor image; skipping crash patch"
+  fi
+
+  sync
+  umount "$mnt" 2>/dev/null || umount -l "$mnt"
+  rmdir "$mnt" 2>/dev/null
+
+  # Verify (read-only).
+  /sbin/debugfs -R "cat /build.prop" "$img" 2>/dev/null | grep -qE "^ro.zygote=zygote64$" || { echo "vendor build.prop patch failed"; return 1; }
+}
+
+install_vendor() {
+  mkdir -p "$IMAGES"                             # does not exist on a machine that never used extra images
+  cp "$W/vendor-gb.img" "$IMAGES/vendor.img.new" && mv -f "$IMAGES/vendor.img.new" "$IMAGES/vendor.img"
+}
+
+patch_vendor() { build_vendor && install_vendor; }
+
 if [ -n "${UPGRADE:-}" ]; then
-  # build first, while GBOS is untouched: a build that fails changes nothing
+  # build both images first, while GBOS is untouched: a build that fails changes nothing
   ./build-system-img.sh || { echo "building the image failed. Nothing was changed."; exit 1; }
+  build_vendor || { echo "building the vendor image failed. Nothing was changed."; exit 1; }
   stop_gbos
-  [ -n "$RESUME" ] || save_current          # resuming: what is installed now is half new, the saved copy is the good one
+  if [ -z "$RESUME" ]; then                 # resuming: what is installed now is half new, the saved copy is the good one
+    save_current
+  elif [ ! -f "$PREV/vendor.img" ] && [ -f "$IMAGES/vendor.img" ]; then
+    # saved by a version of this script that never replaced the vendor image, so the installed one is still the old one
+    { cp -a "$IMAGES/vendor.img" "$PREV/vendor.img.partial" && mv "$PREV/vendor.img.partial" "$PREV/vendor.img"; } \
+      || { echo "could not save the current vendor image. Nothing more was changed."; exit 1; }
+  fi
   { cp system.img "$IMAGES/system.img.new" && mv -f "$IMAGES/system.img.new" "$IMAGES/system.img"; } \
     || { echo "could not install the new image. To be safe:  sudo ./gbos-image.sh rollback"; exit 1; }
+  install_vendor || { echo "could not install the new vendor image. To be safe:  sudo ./gbos-image.sh rollback"; exit 1; }
   mark_base
-  NOBUILD=1; REINIT=""; PATCH_VENDOR=""     # no `waydroid init`, no data reset, same vendor image
+  NOBUILD=1; REINIT=""; PATCH_VENDOR=""     # no `waydroid init`, no data reset; both images are in place
 else
   sudo -u "$U" waydroid session stop >/dev/null 2>&1
   systemctl stop waydroid-container
@@ -353,113 +432,6 @@ install -D -m 644 "$W/zzz-googlebook-waydroid.rc" /var/lib/waydroid/overlay/syst
 for f in gb-surfaceflinger.sh gb-hwcomposer.sh; do
   install -D -m 755 "$W/$f" "/var/lib/waydroid/overlay/system/bin/$f"
 done
-
-# Vendor: Waydroid's image advertises 32-bit x86 (abilist32=x86, ro.zygote=zygote64_32), but the
-# Googlebook system is 64-bit only. Patch a copy (vendor-gb.img) to 64-bit only; original untouched.
-patch_vendor() {
-  local img="$W/vendor-gb.img" tmp="$W/stage-vendor"
-  rm -rf "$tmp"; mkdir -p "$tmp"
-  cp "$W/vendor.img" "$img"
-  # The stock vendor image is packed with zero free blocks, so any edit fails with ENOSPC. Grow the
-  # copy by 32 MiB (file first, then the ext4 fs to fill it) before editing. Waydroid mounts vendor
-  # read-only, so the extra slack is harmless.
-  truncate -s +32M "$img"
-  e2fsck -fy "$img" >/dev/null 2>&1
-  resize2fs "$img" >/dev/null 2>&1 || { echo "vendor image resize failed"; return 1; }
-  # Edit three files in the vendor image. debugfs proved unreliable for multiple file rewrites in one
-  # ext4 image (the 3rd write silently kept the old content, whether in one session or three). gbos-image.sh
-  # runs as root, so loop-mount the image and edit with normal tools instead. Each file is rewritten
-  # in place via `cat tmp > file` / here-doc / sed-to-temp-then-cat-back, which keeps the original
-  # inode, mode and security.selinux xattr (the host kernel has no SELinux to set labels with anyway,
-  # and the container runs with SELinux absent, so the labels are moot).
-  local mnt; mnt="$(mktemp -d)"
-  mount -o loop "$img" "$mnt" || { echo "vendor loop mount failed"; rmdir "$mnt"; return 1; }
-
-  # 1) build.prop: force 64-bit-only.
-  sed -e 's/^ro.vendor.product.cpu.abilist=.*/ro.vendor.product.cpu.abilist=x86_64,arm64-v8a/' \
-      -e 's/^ro.vendor.product.cpu.abilist32=.*/ro.vendor.product.cpu.abilist32=/' \
-      -e 's/^ro.zygote=.*/ro.zygote=zygote64/' "$mnt/build.prop" > "$tmp/build.prop"
-  cat "$tmp/build.prop" > "$mnt/build.prop"
-
-  # 1b) ODM build.prop: this is the real source of the lingering 32-bit x86 ABI. ODM has the highest
-  # property precedence (odm > vendor > system), so its ro.odm.product.cpu.abilist32=x86 wins and makes
-  # ro.product.cpu.abilist32=x86. Then ZygoteProcess.bootCompleted() tries to notify an x86 (32-bit)
-  # zygote that doesn't exist on this 64-bit-only system -> "Unsupported zygote ABI: x86" FATAL right at
-  # "Boot is finished". Strip x86 here too.
-  if [ -f "$mnt/odm/etc/build.prop" ]; then
-    sed -e 's/^ro.odm.product.cpu.abilist=.*/ro.odm.product.cpu.abilist=x86_64,arm64-v8a/' \
-        -e 's/^ro.odm.product.cpu.abilist32=.*/ro.odm.product.cpu.abilist32=/' \
-        "$mnt/odm/etc/build.prop" > "$tmp/odm.prop"
-    cat "$tmp/odm.prop" > "$mnt/odm/etc/build.prop"
-  fi
-
-  # 2) VINTF manifest: the vendor's HIDL audio@7.1 service (/vendor/bin/hw/android.hardware.audio.service)
-  # is a 32-bit i386 binary with no 64-bit build, so it can't exec on this 64-bit-only system. With the
-  # manifest declaring it HWBINDER, audioserver blocks in waitForService() for that dead service and
-  # never registers AudioFlinger -> AudioService.<init> hangs 65s in muteMicrophone() -> Watchdog kills
-  # system_server. (Deleting the entry instead makes AudioFlinger::onFirstRef() null-deref: audioserver
-  # needs *some* HAL factory.) Rewrite audio + audio.effect to PASSTHROUGH so audioserver dlopens the
-  # 64-bit impls the vendor DOES ship (/vendor/lib64/hw/android.hardware.audio@7.1-impl.so ->
-  # audio.primary.waydroid.so) in its own process - no 32-bit service binary needed.
-  awk '
-    /<hal /{inhal=1; blk=$0 ORS; isaudio=0; next}
-    inhal{
-      blk=blk $0 ORS
-      if($0 ~ /android\.hardware\.audio/) isaudio=1
-      if($0 ~ /<\/hal>/){inhal=0;
-        if(isaudio) gsub(/<transport>hwbinder<\/transport>/, "<transport arch=\"32+64\">passthrough</transport>", blk)
-        printf "%s", blk}
-      next
-    }
-    {print}
-  ' "$mnt/etc/vintf/manifest.xml" > "$tmp/manifest-audiopt.xml"
-  cat "$tmp/manifest-audiopt.xml" > "$mnt/etc/vintf/manifest.xml"
-
-  # 3) android.hardware.audio.service.rc: the stock vendor.audio-hal has "onrestart restart audioserver",
-  # so every time it fails exec (status 127) init SIGKILLs audioserver before it finishes init -> the
-  # same muteMicrophone watchdog kill. Audio now runs in-process (passthrough), so make it a disabled
-  # no-op with no onrestart line.
-  cat > "$mnt/etc/init/android.hardware.audio.service.rc" <<'RC'
-# Rewritten by gbos-image.sh: 32-bit android.hardware.audio.service can't exec on this 64-bit-only system.
-# Audio runs in-process via the passthrough HIDL HAL (manifest rewritten to passthrough). Keep this
-# service as a disabled no-op WITHOUT "onrestart restart audioserver" (that line SIGKILLed audioserver
-# on every exec failure and caused the crash loop).
-service vendor.audio-hal /system/bin/true
-    class hal
-    user root
-    oneshot
-    disabled
-RC
-
-  # 4) hwcomposer null-buffer crash: Waydroid's composer@2.1 SIGSEGVs in get_buffer_metadata_cros when a
-  # layer has no backing buffer (hit during scroll/cursor compositing) -> the whole container reboots.
-  # Patch in a null check so it returns empty metadata instead of dereferencing null. The python script
-  # verifies the exact bytes before patching, so it is a no-op if the binary ever differs. See
-  # patch-hwcomposer-nullbuf.py (offset 0x38820).
-  if [ -f "$mnt/lib64/hw/hwcomposer.waydroid.so" ]; then
-    python3 "$W/patch-hwcomposer-nullbuf.py" "$mnt/lib64/hw/hwcomposer.waydroid.so" || echo "WARNING: a crash fix for the display composer did not apply to this vendor image. GBOS will start, but may drop back to the boot logo while scrolling."
-    # Second null-deref in the same buffer-less-layer path: create_buffer_cros+12 reads [null+0x5c].
-    # disable_hwc_overlays=1 does NOT prevent it (confirmed: still crashes intermittently during webview
-    # compositing -> composer SIGSEGV -> SurfaceFlinger restart = "crash to boot logo"). See
-    # patch-hwcomposer-createbuf.py (offset 0x38c20).
-    python3 "$W/patch-hwcomposer-createbuf.py" "$mnt/lib64/hw/hwcomposer.waydroid.so" || echo "WARNING: a crash fix for the display composer did not apply to this vendor image. GBOS will start, but may drop back to the boot logo at random."
-  else
-    echo "WARN: hwcomposer.waydroid.so not found in vendor image; skipping crash patch"
-  fi
-
-  sync
-  umount "$mnt" 2>/dev/null || umount -l "$mnt"
-  rmdir "$mnt" 2>/dev/null
-
-  # Verify (read-only).
-  /sbin/debugfs -R "cat /build.prop" "$img" 2>/dev/null | grep -qE "^ro.zygote=zygote64$" || { echo "vendor build.prop patch failed"; return 1; }
-  /sbin/debugfs -R "cat /etc/vintf/manifest.xml" "$img" 2>/dev/null | grep -A2 "android.hardware.audio<" | grep -q "passthrough" || { echo "manifest audio passthrough rewrite failed"; return 1; }
-  # Check for the neutralized service line (not a bare "onrestart" — the explanatory comment mentions it).
-  /sbin/debugfs -R "cat /etc/init/android.hardware.audio.service.rc" "$img" 2>/dev/null | grep -q "vendor.audio-hal /system/bin/true" || { echo "audio hal rc neutralize failed"; return 1; }
-
-  mkdir -p /etc/waydroid-extra/images            # does not exist on a machine that never used extra images
-  cp "$img" /etc/waydroid-extra/images/vendor.img
-}
 
 # Container tweak: Android 17's netbpfload treats the failed write to the (read-only, by
 # design) /proc/sys/kernel/unprivileged_bpf_disabled as fatal and reboots. Bind a dummy file
@@ -525,8 +497,8 @@ for p in /var/lib/waydroid/waydroid_base.prop /var/lib/waydroid/waydroid.prop; d
   if grep -q '^ro.build.type=' "$p"; then sed -i 's/^ro.build.type=.*/ro.build.type=userdebug/' "$p"
   else printf 'ro.build.type=userdebug\n' >> "$p"; fi
   # Codec2 on. On a desktop GPU (gralloc=gbm) Waydroid writes debug.stagefright.ccodec=0, which switches Codec2 off and leaves
-  # only the OMX codecs its usual LineageOS images bring. This image has no usable OMX (its OMX HAL is 32-bit only and is
-  # removed from the VINTF manifest by gbos-overlay.sh), so the codec list apps see would be EMPTY: no video or audio
+  # only the OMX codecs its usual LineageOS images bring. This image has no usable OMX (its OMX HAL is 32-bit only and
+  # not declared in the vendor's VINTF manifest), so the codec list apps see would be EMPTY: no video or audio
   # playback/recording through MediaCodec. 4 is Android's own default (Codec2 for everything). Verified: 96 codecs listed,
   # YouTube plays through c2.ffmpeg.av1.decoder (hardware path) with sound.
   sed -i 's/^debug.stagefright.ccodec=.*/debug.stagefright.ccodec=4/' "$p"

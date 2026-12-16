@@ -8,12 +8,7 @@
 #      com.android.webview). After this the factory 149 no longer exists on the system. The folder keeps its old
 #      name only because overlayfs replaces the file at the same path; Android uses the package name, not the path.
 #   2) Stub: vendor.google.desktop.serviceability (lets Task Manager / Diagnostics open) -> /system_ext/app.
-#   3) Vendor VINTF manifest WITHOUT the OMX codec-store HAL declaration (vintf-manifest.no-omx.xml). That HAL's binary is
-#      32-bit-only and cannot run on this 64-bit image, but the manifest still declares it, so system_server's
-#      StorageManagerService thread waits forever for it inside MediaCodecList, never finishes unlocking users, and
-#      Android then reports ALL storage as "unmounted" to apps -> Play Store error 1047. Without the declaration the
-#      lookup fails instantly and boot continues.
-#   4) gb-firstboot.sh and unlock-signin (WebView flags without --single-process) are re-installed;
+#   3) gb-firstboot.sh and unlock-signin (WebView flags without --single-process) are re-installed;
 #      gb-firstboot.sh also selects com.android.webview as the provider every boot, as a safety net.
 #
 # Usage:  1) shut Waydroid down cleanly    2) sudo bash gbos-overlay.sh    3) start Waydroid
@@ -53,7 +48,7 @@ if [ -f "$W/gbos-base.id" ] && [ -f "$IMG" ]; then
     fi
 fi
 
-for f in "$WV_SRC" "$STUB_SRC" "$W/gb-firstboot.sh" "$W/unlock-signin" "$W/fix-ui.js" "$W/android.software.virtualization_framework.xml" "$W/android.hardware.usb.host.xml" "$W/android.hardware.bluetooth_le.xml" "$W/vintf-manifest.no-omx.xml"; do
+for f in "$WV_SRC" "$STUB_SRC" "$W/gb-firstboot.sh" "$W/unlock-signin" "$W/fix-ui.js" "$W/android.software.virtualization_framework.xml" "$W/android.hardware.usb.host.xml" "$W/android.hardware.bluetooth_le.xml"; do
     [ -f "$f" ] || { echo "missing: $f"; exit 1; }
 done
 # The rootfs is only populated while the container runs, so the factory path can't be checked here; it was verified on
@@ -180,31 +175,6 @@ os.makedirs(os.path.dirname(dst), exist_ok=True)
 open(dst, "wb").write(b); os.chmod(dst, 0o644)
 print("patched libselinux.so")
 PYEOF
-# Audio (sound): Android 17's libaudiohal@7.1 asks a HAL-7.x stream for its process ID via IBase::getDebugInfo() after
-# prepareForWriting() and fails with NAME_NOT_FOUND (-2) when the answer is NO_PID (-1). This image runs the audio HAL
-# IN-PROCESS (passthrough; the standalone 32-bit audio service cannot run on this 64-bit-only system), and an in-process
-# HIDL object always reports pid -1. The failure is silent, the HAL keeps its half of the stream queue, every later write
-# gets "prepareForWriting twice" (-61), and no sound ever leaves audioserver. Patch ONE compare-and-jump in a copy of
-# libaudiohal@7.1.so (83 f8 ff 74 07 -> five NOPs) so the -1 is accepted; the PID is only used for an optional
-# HAL-thread priority request that is off by default. Original kept as libaudiohal-7.1.orig.so; undo with --remove.
-python3 - "$W/libaudiohal-7.1.orig.so" "$OV/system/lib64/libaudiohal@7.1.so" <<'PYEOF'
-import hashlib, os, sys
-src, dst = sys.argv[1], sys.argv[2]
-b = bytearray(open(src, "rb").read())
-assert len(b) == 2337472 and hashlib.md5(b).hexdigest() == "6bce5ac1da7483299bcb9b50cbfd32c3", "unexpected libaudiohal-7.1.orig.so"
-OFF = 0xb6b8d                                   # file offset == vaddr in this R+E segment
-assert bytes(b[OFF-6:OFF]) == bytes.fromhex("8b8530ffffff"), "unexpected code before patch site"
-assert bytes(b[OFF:OFF+5]) == bytes.fromhex("83f8ff7407"), "unexpected patch-site bytes"
-assert bytes(b[OFF+5:OFF+7]) == bytes.fromhex("8903"), "unexpected code after patch site"
-orig = bytes(b)
-b[OFF:OFF+5] = b"\x90" * 5
-diff = [i for i, (x, y) in enumerate(zip(orig, b)) if x != y]
-assert len(orig) == len(b) and diff and all(OFF <= i < OFF + 5 for i in diff), "unexpected bytes changed"
-os.makedirs(os.path.dirname(dst), exist_ok=True)
-open(dst, "wb").write(b); os.chmod(dst, 0o644)
-print("patched libaudiohal@7.1.so")
-PYEOF
-
 # Fullscreen / display-resize crash: Waydroid's input-bridge presents the host pointer as an absolute PEN that is held "in
 # range" forever (BTN_TOOL_PEN is set once and never released), so Android keeps a permanent stylus hover. When the display
 # size changes (e.g. hiding the host's top panel so the window goes fullscreen) the touch mapper is reconfigured and
@@ -241,16 +211,17 @@ install -D -m 755 "$W/input-bridge" "$OV/system/bin/input-bridge"
 # would keep running the old file. Drop stale upper copies so the lower (baked) ones take effect. Paths in overlay_rw:
 # system/system/..., system/system_ext/..., system/product/... and vendor/... (no second "vendor"). MEASURED 2026-12-09:
 # with vendor/vendor/... here, a stale libgb-hwc-waydroid.so from 11-26 kept shadowing every newer bake.
-for f in system/system/bin/unlock-signin system/system/bin/gb-firstboot.sh system/system/bin/gb-audiofix.sh system/system/bin/gb-waydroidplatform.sh system/system/etc/waydroid-platform.jar system/system/bin/gb-continuity.sh system/system/etc/gb-continuity.jar system/system/bin/gb-helpers.sh system/system/etc/gb-helpers.jar system/system/bin/gb-surfaceflinger.sh system/system/lib64/libgb-sf-waydroid.so system/system/lib64/vendor.waydroid.display@1.0.so system/system/bin/hw/vendor.waydroid.task@1.0-service system/system/bin/gb-hwcomposer.sh vendor/lib64/libgb-hwc-waydroid.so system/system/bin/gb-bthal.sh system/system/bin/gb-lan.sh system/system/bin/gb-wifi.sh system/system/bin/gb-fakeap.sh system/system/bin/gb-dhcpd system/system/bin/gb-storagemount.sh system/system/bin/gb-portrelay system/system/bin/gb-portrelay.sh system/system/bin/gb-fridaserver.sh system/system/etc/fakewifi.apk system/system/etc/ethcfg.apk system/system/etc/bthal.apk system/system/etc/fix-ui.js system/system/etc/audioctl.apk system/system/lib64/libselinux.so system/system/lib64/libaudiohal@7.1.so system/system/lib64/libinputflinger.so system/system/bin/input-bridge system/system_ext/etc/init/zzz-googlebook-waydroid.rc system/system/etc/init/udsattestation.rc system/system/etc/init/magisk.rc vendor/etc/init/android.hardware.cas@1.2-service.rc vendor/etc/init/android.hardware.media.omx@1.0-service.rc vendor/etc/init/android.hardware.camera.provider@2.7-external-service.rc vendor/etc/init/android.hardware.wifi.supplicant-service.rc system/product/etc/permissions/android.hardware.biometrics.face.xml; do
+for f in system/system/bin/unlock-signin system/system/bin/gb-firstboot.sh system/system/bin/gb-audiofix.sh system/system/bin/gb-waydroidplatform.sh system/system/etc/waydroid-platform.jar system/system/bin/gb-continuity.sh system/system/etc/gb-continuity.jar system/system/bin/gb-helpers.sh system/system/etc/gb-helpers.jar system/system/bin/gb-surfaceflinger.sh system/system/lib64/libgb-sf-waydroid.so system/system/lib64/vendor.waydroid.display@1.0.so system/system/bin/hw/vendor.waydroid.task@1.0-service system/system/bin/gb-hwcomposer.sh vendor/lib64/libgb-hwc-waydroid.so system/system/bin/gb-bthal.sh system/system/bin/gb-lan.sh system/system/bin/gb-wifi.sh system/system/bin/gb-fakeap.sh system/system/bin/gb-dhcpd system/system/bin/gb-storagemount.sh system/system/bin/gb-portrelay system/system/bin/gb-portrelay.sh system/system/bin/gb-fridaserver.sh system/system/etc/fakewifi.apk system/system/etc/ethcfg.apk system/system/etc/bthal.apk system/system/etc/fix-ui.js system/system/etc/audioctl.apk system/system/lib64/libselinux.so system/system/lib64/libinputflinger.so system/system/bin/input-bridge system/system_ext/etc/init/zzz-googlebook-waydroid.rc system/system/etc/init/udsattestation.rc system/system/etc/init/magisk.rc vendor/etc/init/android.hardware.cas@1.2-service.rc vendor/etc/init/android.hardware.media.omx@1.0-service.rc vendor/etc/init/android.hardware.camera.provider@2.7-external-service.rc vendor/etc/init/android.hardware.wifi.supplicant-service.rc system/product/etc/permissions/android.hardware.biometrics.face.xml; do
     rm -f "/var/lib/waydroid/overlay_rw/$f"
 done
 rm -rf "$OV/system/etc/init/magisk" "/var/lib/waydroid/overlay_rw/system/system/etc/init/magisk" "$OV/product/etc/permissions/android.hardware.biometrics.face.xml"
-# Shadow the vendor VINTF manifest (overlay lower layer survives gbos-image.sh/reset). Must stay well-formed XML.
-python3 -c "import xml.dom.minidom,sys; xml.dom.minidom.parse(sys.argv[1])" "$W/vintf-manifest.no-omx.xml"
-install -D -m 644 "$W/vintf-manifest.no-omx.xml" "$OV/vendor/etc/vintf/manifest.xml"
+# Made for the Android 16 vendor image and wrong on this one: a replacement VINTF manifest (it declared the old HIDL
+# audio HAL) and a patched libaudiohal@7.1 (the audio HAL is AIDL now). An upgraded GBOS still has them, so remove both.
+rm -f "$OV/vendor/etc/vintf/manifest.xml" /var/lib/waydroid/overlay_rw/vendor/etc/vintf/manifest.xml \
+      "$OV/system/lib64/libaudiohal@7.1.so" "/var/lib/waydroid/overlay_rw/system/system/lib64/libaudiohal@7.1.so"
 # Codec list. Android builds the list of codecs apps can use (MediaCodecList) from /vendor/etc/media_codecs_c2.xml. This vendor
 # image only ships the software Codec2 list under another name (media_codecs_google_c2.xml, which includes the audio and video
-# lists), and its media_codecs.xml is an empty template; the OMX codecs are gone (above). Without this link the list is EMPTY
+# lists), and its media_codecs.xml is an empty template; there are no usable OMX codecs. Without this link the list is EMPTY
 # ("MediaCodecList generated and serialized (56 bytes)"): no app can find a decoder or encoder, so video and audio playback,
 # recording and calls fail inside apps.
 ln -sfn media_codecs_google_c2.xml "$OV/vendor/etc/media_codecs_c2.xml"

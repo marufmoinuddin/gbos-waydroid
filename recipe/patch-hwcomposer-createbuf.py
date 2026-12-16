@@ -6,7 +6,8 @@
 # Crash (tombstone): composer@2.1-service, SIGSEGV code 1 fault 0x5c (read), in
 #   create_buffer_cros(display*, buffer_metadata const&, native_handle const*)+12  (hwcomposer.waydroid.so)
 #   <- get_wl_buffer+386 <- apply_hwc_layer_to_window+33 <- handle_layer <- hwc_set
-# Disassembly of create_buffer_cros @ 0x38c20:
+# The function is identical in both vendor builds we know apart from its address and where the call goes (0x38c20 in
+# Lineage 23.2, 0x3e570 in Lineage 24.0). Disassembly, from 23.2:
 #   38c20: 55               push %rbp
 #   38c21: 48 89 e5         mov %rsp,%rbp
 #   38c24: 53               push %rbx
@@ -37,47 +38,47 @@
 # function + its int3 pad (64 bytes) is rewritten in place (new function is 61 bytes, 3 int3 to spare).
 import sys
 
-FN = 0x38c20
-ORIG = bytes.fromhex(
-    "554889e553504889c84889fb"                                  # prologue (12)
-    "448b415c8b490c448b4820448b50304883ec0850ff70644152"        # derefs + 3 arg pushes (25)
-    "e886500300"                                                # call 0x6dcd0 (5)
-    "4883c4204889d84883c4085b5dc3"                              # epilogue (14)
-    "cccccccccccccccc"                                          # int3 padding (8)
-)
-OLD_PATCH = bytes.fromhex(
-    "554889e553504889c84889fb"                                  # prologue (12)
-    "4885c9"                                                    # test %rcx,%rcx          (3)
-    "7422"                                                      # je  +0x22 -> epilogue   (2)
-    "448b415c8b490c448b4820448b50304883ec0850ff70644152"        # derefs + 3 arg pushes (25)
-    "e881500300"                                                # call 0x6dcd0 (rel recomputed for +5 shift)
-    "4883c4204889d84883c4085b5dc3"                              # epilogue (14) ; je target = mov %rbx,%rax
-    "cccccc"                                                    # int3 padding (3)
-)
-PATCH = bytes.fromhex(
-    "554889e553504889c84889fb"                                  # prologue (12)
-    "48890f"                                                    # mov %rcx,(%rdi) -> *sret = 0 when rcx is NULL (3)
-    "4885c9"                                                    # test %rcx,%rcx          (3)
-    "7422"                                                      # je  +0x22 -> epilogue   (2)
-    "448b415c8b490c448b4820448b50304883ec0850ff70644152"        # derefs + 3 arg pushes (25)
-    "e87e500300"                                                # call 0x6dcd0 (rel recomputed for +8 shift)
-    "4883c4204889d84883c4085b5dc3"                              # epilogue (14) ; je target = mov %rbx,%rax
+# (function address, address of create_dmabuf_wl_buffer@plt)
+BUILDS = (
+    (0x38c20, 0x6dcd0),      # Lineage 23.2 (Android 16)
+    (0x3e570, 0x7fe60),      # Lineage 24.0 (Android 17)
 )
 
+PROLOGUE = bytes.fromhex("554889e553504889c84889fb")                         # 12
+BODY = bytes.fromhex("448b415c8b490c448b4820448b50304883ec0850ff70644152")   # derefs + 3 arg pushes, 25
+EPILOGUE = bytes.fromhex("4883c4204889d84883c4085b5dc3")                     # 14; the je lands on its mov %rbx,%rax
+TEST_JE = bytes.fromhex("4885c97422")                                        # test %rcx,%rcx ; je epilogue
+ZERO_SRET = bytes.fromhex("48890f")                                          # mov %rcx,(%rdi) -> *sret = 0 when rcx is NULL
+
+
+def variant(fn, target, before_call, pad):
+    """The 64 bytes of the function, with the relative call recomputed for where it ends up."""
+    end_of_call = fn + len(before_call) + 5
+    call = b"\xe8" + (target - end_of_call).to_bytes(4, "little", signed=True)
+    out = before_call + call + EPILOGUE + b"\xcc" * pad
+    assert len(out) == 64, len(out)
+    return out
+
+
 def main(path):
-    assert len(ORIG) == len(OLD_PATCH) == len(PATCH) == 64, (len(ORIG), len(OLD_PATCH), len(PATCH))
     with open(path, "rb") as f:
         b = bytearray(f.read())
-    cur = bytes(b[FN:FN+64])
-    if cur == PATCH:
-        print("already patched (v2 sret-zero)"); return 0
-    if cur not in (ORIG, OLD_PATCH):
-        print(f"UNEXPECTED bytes at 0x{FN:x}:\n  found:    {cur.hex()}\n  expected: {ORIG.hex()}"); return 1
-    b[FN:FN+64] = PATCH
-    with open(path, "wb") as f:
-        f.write(b)
-    print(f"patched create_buffer_cros @ 0x{FN:x} (null-metadata check + sret zeroed)")
-    return 0
+    for fn, target in BUILDS:
+        orig = variant(fn, target, PROLOGUE + BODY, 8)
+        old_patch = variant(fn, target, PROLOGUE + TEST_JE + BODY, 3)      # an earlier version of this patch
+        patch = variant(fn, target, PROLOGUE + ZERO_SRET + TEST_JE + BODY, 0)
+        cur = bytes(b[fn:fn+64])
+        if cur == patch:
+            print("already patched (v2 sret-zero)"); return 0
+        if cur in (orig, old_patch):
+            b[fn:fn+64] = patch
+            with open(path, "wb") as f:
+                f.write(b)
+            print(f"patched create_buffer_cros @ 0x{fn:x} (null-metadata check + sret zeroed)")
+            return 0
+    for fn, target in BUILDS:
+        print(f"UNEXPECTED bytes at 0x{fn:x}:\n  found:    {bytes(b[fn:fn+64]).hex()}\n  expected: {variant(fn, target, PROLOGUE + BODY, 8).hex()}")
+    return 1
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1]))

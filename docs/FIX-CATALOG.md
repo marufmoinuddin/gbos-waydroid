@@ -109,7 +109,7 @@ Settings, Storage crashed.
    Android reports "unmounted, system locked" until `StorageManagerService` unlocks users, and that thread was blocked forever inside
    `MediaCodecList -> IOmxStore::getService`: the vendor VINTF manifest *declares* the OMX codec-store HAL, whose binary is 32-bit only and cannot
    run on this 64-bit image, so the HIDL lookup waits indefinitely. *Fix:* the manifest without that one `<hal>` block.
-*Where:* `recipe/fix-storage-persist.sh`, `recipe/vintf-manifest.no-omx.xml`, `recipe/gb-storagemount.sh`. *Status:* verified.
+*Where:* `recipe/fix-storage-persist.sh`, `recipe/gb-storagemount.sh`. *Status:* verified. The OMX part was a replacement vendor manifest (`vintf-manifest.no-omx.xml`) while the vendor image was Android 16; the Android 17 vendor image does not declare OMX, so it is gone.
 *Dead ends:* FUSE `ENOTCONN` and project-quota/`allocateBytes` theories were tested and rejected.
 
 ### 6. Task Manager and Diagnostics crash
@@ -140,6 +140,7 @@ service-specific error text. *Where:* `recipe/gbos-overlay.sh` (patch 4, in-line
 
 ### 8. No sound
 *Symptom:* nothing reaches the host's PipeWire although Android believes audio works; a 3 s tone is consumed in 0.7 s.
+*Applies to the Android 16 vendor image only. The Android 17 one has an AIDL audio HAL with its own PulseAudio support, and neither fix below is used with it.*
 *Cause, part 1:* the audio HAL runs **in-process** in `audioserver` (the 32-bit standalone service cannot run here, so the manifest declares it passthrough). Android 17's
 `libaudiohal` asks a HAL 7.x stream for its process id through `IBase::getDebugInfo()` after `prepareForWriting()` and returns `NAME_NOT_FOUND` when the answer
 is `NO_PID (-1)`, which is always the answer for an in-process object. The failure is silent; every later write then fails with `prepareForWriting twice (-61)`.
@@ -181,6 +182,10 @@ source now uses 1080.
    to "Reached maximum retry to restart Bluetooth".
 5. **A laptop would not stay asleep while Android Bluetooth was on**: with the adapter held, every suspend woke again within seconds, lid closed, until the battery ran down. The host helper now
    delays sleep (logind inhibitor), turns Android Bluetooth off so the adapter goes back to the host, and turns it on again after a wake with the lid open.
+6. **Bluetooth sat at `TURNING_ON` forever on the Android 17 vendor image**: its audio APEX declares `IBluetoothAudioProviderFactory/default` but nothing serves it, and the stack waits indefinitely for a
+   declared HAL (`Waited one second for android.hardware.bluetooth.audio...` once a second in logcat). `gb-bthal.sh` bind-mounts an empty manifest over that one declaration before the stack starts.
+7. **GBOS locked itself whenever another window was used** (Android 17 vendor image; not Bluetooth, noted here with its sibling): the new hwcomposer sends `KEY_SLEEP` after the window has been unfocused for
+   `persist.waydroid.unfocused_doze_ms` (default 10000). `gb-firstboot.sh` sets it to `0`, which disables the feature.
 *Where:* `host/system/gb-bt-bridge.py`, `android/bthal_app`, `recipe/gb-bthal.sh`, `recipe/zzz-googlebook-waydroid.rc`. *Status:* verified (a real adapter works, Quick Share confirmed). A cold boot can still lose the race
 described in 4; restarting `vendor.bluetooth-1-1` after boot picks the real adapter.
 

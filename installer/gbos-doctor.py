@@ -212,9 +212,9 @@ def check_waydroid(a):
 
 BAKED = [
     "product/app/WebViewGoogle/WebViewGoogle.apk", "system_ext/app/ServiceabilityStub/ServiceabilityStub.apk",
-    "vendor/etc/vintf/manifest.xml", "system_ext/etc/init/zzz-googlebook-waydroid.rc", "system/bin/gb-firstboot.sh",
+    "system_ext/etc/init/zzz-googlebook-waydroid.rc", "system/bin/gb-firstboot.sh",
     "system/bin/unlock-signin", "system/bin/input-bridge", "system/lib64/libselinux.so",
-    "system/lib64/libaudiohal@7.1.so", "system/lib64/libinputflinger.so", "system/etc/audioctl.apk",
+    "system/lib64/libinputflinger.so", "system/etc/audioctl.apk",
     "system/bin/gb-wifi.sh", "system/etc/fakewifi.apk", "system/etc/bthal.apk", "product/overlay/GbLanWifiOverlay.apk",
 ]
 # Baked by gbos-overlay.sh only when Prepare built them (v0.2.0 and later); reported on their own, so an older work folder

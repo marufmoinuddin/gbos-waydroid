@@ -53,6 +53,9 @@ settings put secure  attentive_timeout -1
 settings put global  stay_on_while_plugged_in 7
 dumpsys deviceidle disable
 input keyevent 224   # KEYCODE_WAKEUP in case it is already asleep at boot_completed
+# The Android 17 compositor also presses KEY_SLEEP once the GBOS window has been unfocused for 10 s (default), which
+# locks GBOS every time you switch to another window. 0 turns that off. Only set when unset, so it can be changed.
+[ -n "$(getprop persist.waydroid.unfocused_doze_ms)" ] || setprop persist.waydroid.unfocused_doze_ms 0
 
 # lmkd was panicking under memory pressure: swap_free_low_percentage defaults to 10%, and with a ~47GB
 # swap (zram+disk+build) that demanded ~4.7GB FREE swap at all times. The moment the heavy Google sign-in

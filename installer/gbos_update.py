@@ -255,17 +255,28 @@ def installed_anything():
 
 INSTALLED_IMAGE = "/etc/waydroid-extra/images/system.img"
 UNMARKED_BASE = "3c4dc7f636f29a1207e71d001fd2864aa20ce8354faecd2ef1ae47582b977f6c"   # images from before the .base mark
+# The vendor image every install had before the mark recorded one. An id without a vendor part means this one.
+FIRST_VENDOR = "28dfbd0e423dff6d5c7d2e34e15011fbaf4865da769d9923b84656d87e9f4d3c"
 
 
-def _recovery_pin(text):
-    """(size in bytes, sha256) of the Googlebook recovery image that a sources.lock pins, or None."""
-    m = re.search(r"^googlebook_recovery\s*\|[^|]*\|\s*(\d+)\s*\|\s*([0-9a-f]{64})", text, re.M)
+def base_id(recovery_sha, vendor_sha):
+    """What gbos-base.id and system.img.base say for a GBOS made from these two images."""
+    return recovery_sha if vendor_sha == FIRST_VENDOR else "%s+%s" % (recovery_sha, vendor_sha)
+
+
+def _pin(text, name):
+    """(size in bytes, sha256) that a sources.lock pins for `name`, or None."""
+    m = re.search(r"^%s\s*\|[^|]*\|\s*(\d+)\s*\|\s*([0-9a-f]{64})" % re.escape(name), text, re.M)
     return (int(m.group(1)), m.group(2)) if m else None
 
 
+def _installed_id(image):
+    return _read(image + ".base").strip() or UNMARKED_BASE
+
+
 def base_image_differs(image=INSTALLED_IMAGE, ref=None):
-    """True when the installed system image is from another Google build than sources.lock pins (this copy's, or the
-    one at git `ref`). The overlay holds patched files from that build, so it must not be baked until the image has
+    """True when the installed system or vendor image is from another build than sources.lock pins (this copy's, or
+    the one at git `ref`). The overlay holds files that only fit those builds, so it must not be baked until GBOS has
     been upgraded too."""
     if not os.path.exists(image):
         return False
@@ -275,9 +286,23 @@ def base_image_differs(image=INSTALLED_IMAGE, ref=None):
             text = git("show", "%s:sources.lock" % ref)
         except RuntimeError:
             pass
-    pin = _recovery_pin(text)
-    have = _read(image + ".base").strip() or UNMARKED_BASE
-    return bool(pin) and have != pin[1]
+    rec = _pin(text, "googlebook_recovery")
+    if not rec:
+        return False
+    ven = _pin(text, "waydroid_atv_vendor")
+    return _installed_id(image) != base_id(rec[1], ven[1] if ven else FIRST_VENDOR)
+
+
+def upgrade_download(image=INSTALLED_IMAGE):
+    """Bytes of new images an upgrade downloads: only the ones that changed."""
+    text, have = _read("sources.lock"), _installed_id(image).split("+")
+    have_of = {"googlebook_recovery": have[0], "waydroid_atv_vendor": have[1] if len(have) > 1 else FIRST_VENDOR}
+    total = 0
+    for name, sha in have_of.items():
+        pin = _pin(text, name)
+        if pin and pin[1] != sha:
+            total += pin[0]
+    return total
 
 
 NEW_BASE = ("A new version of GBOS itself is ready for this PC. Close this window, open GBOS Experience again and press "
@@ -306,8 +331,7 @@ def upgrade_info():
             state = "running"                   # also after the window that started it was closed
     res = {"schema": 1, "state": state, "work": cfg["work"]}
     if state in ("available", "interrupted"):
-        pin = _recovery_pin(_read("sources.lock"))
-        res["download"] = pin[0] if pin else 0
+        res["download"] = upgrade_download()
         probe = cfg["work"]
         while probe and not os.path.exists(probe):
             probe = os.path.dirname(probe)

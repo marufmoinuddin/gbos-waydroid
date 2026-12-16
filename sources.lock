@@ -6,7 +6,7 @@ googlebook_recovery | https://dl.google.com/device/recovery/ruby-user/17068098/r
 
 waydroid_atv_system | https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260717/lineage-23.2-20260717-VANILLA-waydroid_x86_64-system.zip | 1103813388 | 152e0f5c01cf10cc4c7ec93723c286308a06cb1334e6eeb4a4039cb345f97ae4 | Android 16 donor. Holds system.img (1417170944 bytes).
 
-waydroid_atv_vendor | https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260717/lineage-23.2-20260717-MAINLINE-waydroid_x86_64-vendor.zip | 210854104 | 28dfbd0e423dff6d5c7d2e34e15011fbaf4865da769d9923b84656d87e9f4d3c | Lineage 23.2 vendor, holds vendor.img.
+waydroid_atv_vendor | https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20261017/lineage-24.0-20261017-MAINLINE-waydroid_x86_64-vendor.zip | 260970514 | bf96441172f1fb3c43e62c72d074fa856b8bafc35737ff9f143dbad5d545c7fc | Lineage 24.0 (Android 17) vendor, holds vendor.img.
 
 chromium_webview | https://commondatastorage.googleapis.com/chromium-browser-snapshots/AndroidDesktop_x64/1721545/chrome-android-desktop.zip | 500208792 | d1bc04228f07b708d95c39503bf12a4900807ce341429684889c2c7f48cf0424 | Upstream Chromium 158.0.8111.0. Use apks/SystemWebView.apk. Google-signed WebView builds (149, 155) hang JS fetch/XHR in this container.
 

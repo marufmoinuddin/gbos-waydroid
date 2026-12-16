@@ -6,6 +6,16 @@
 # helper. A bare port probe never touches the host adapter (the helper only takes it after a hello frame).
 HOST=192.168.240.1
 PORT=6611
+# The vendor's audio APEX declares a Bluetooth audio HAL that it does not ship. The Bluetooth stack waits forever for a
+# declared HAL, so Bluetooth would sit at TURNING_ON and never come on. Cover the declaration with an empty manifest, before
+# the wait below so it is in place when the stack starts; touching apex-info-list.xml makes libvintf read the manifests
+# again if it already has. Does nothing on a vendor without the file. Remove once a vendor image serves this HAL.
+btaudio=/apex/com.android.hardware.audio/etc/vintf/android.hardware.bluetooth.audio.xml
+if grep -q IBluetoothAudioProviderFactory $btaudio 2>/dev/null; then
+    printf '<manifest version="9.0" type="device"/>\n' > /dev/gb-no-bluetooth-audio.xml
+    chmod 644 /dev/gb-no-bluetooth-audio.xml
+    mount -o bind /dev/gb-no-bluetooth-audio.xml $btaudio && touch /apex/apex-info-list.xml
+fi
 # init starts this service in the first seconds of the boot, but eth0 only gets its address once system_server is up. On a slow
 # boot (the first one after an upgrade, or system_server restarting) that takes minutes, and until then the helper cannot be
 # reached however long we probe: wait for the address first, and only then start the 20 s the helper gets to answer.

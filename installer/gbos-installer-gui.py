@@ -1875,7 +1875,7 @@ class Window(Adw.ApplicationWindow):
                     button(row, "Check again", refresh)
             elif state == "available":
                 g.set_title("GBOS System Update")
-                g.set_description("A newer Googlebook system is ready for this PC. Your accounts, apps and data stay, and if you "
+                g.set_description("A newer GBOS system is ready for this PC. Your accounts, apps and data stay, and if you "
                                   "don't like it you can go back.")
                 g.add(status_row("Download", "about %s, less if you already have it" % human_size(info["download"]), "info"))
                 if info["free"] < 30e9:

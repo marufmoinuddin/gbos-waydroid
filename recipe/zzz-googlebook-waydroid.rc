@@ -315,7 +315,7 @@ on zygote-start
 # before AudioFlinger ever initializes -> media.audio_flinger never registers -> AudioService.<init>
 # hangs 65s in muteMicrophone() -> Watchdog kills system_server. Run it as root with no capability/
 # rtprio lines (root already holds the caps the container grants); it then reaches onFirstRef and
-# brings up AudioFlinger via the passthrough audio HAL (see gbos-image.sh manifest rewrite).
+# brings up AudioFlinger. The audio HAL itself comes from the vendor image (an APEX) and talks to the host's PulseAudio.
 service audioserver /system/bin/audioserver
     override
     class core
@@ -323,10 +323,6 @@ service audioserver /system/bin/audioserver
     group audio camera drmrpc media mediadrm net_bt net_bt_admin net_bw_acct wakelock
     ioprio rt 4
     task_profiles ProcessCapacityHigh HighPerformance
-    # The audio HAL (audio.primary.waydroid) opens the ALSA "pulse" PCM through libasound, whose compiled-in plugin
-    # directory is the 32-bit path /vendor/lib/hw/ (there only a 32-bit plugin exists, which a 64-bit process cannot
-    # load -> snd_pcm_open fails with ENOENT). The 64-bit plugins are in /vendor/lib64/hw.
-    setenv ALSA_PLUGIN_DIR /vendor/lib64/hw
 
 # installd (class main) races /data preparation at boot and crashes on first start; system_server
 # then blocks on it (StorageStats/PackageManager time out) and the Watchdog kills system_server.

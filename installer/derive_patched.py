@@ -50,8 +50,6 @@ OUTPUTS = {
                                 [("srcdst", "patch-vold-subdirs.py")],
                                 "465d8b17939b8069328614e47d6569a0448c421db2750a0cb681d282b115c547"),
     # Unpatched stock inputs that gbos-overlay.sh patches itself (in-line); no steps, only extraction + pin.
-    "libaudiohal-7.1.orig.so": (("erofs", "/system/lib64/libaudiohal@7.1.so"), [],
-                                "0e87e32567a9df8e7a047804160e7058b19bcf15861c90be5f2aa74f181b4fa5"),
     "libinputflinger.orig.so": (("erofs", "/system/lib64/libinputflinger.so"), [],
                                 "155021cdecf3288e7454d721d47a6d3bd2ff6d58830602bf9399f08b367fda39"),
     "bpfloader-gb": (("erofs", "/system/bin/bpfloader"),
