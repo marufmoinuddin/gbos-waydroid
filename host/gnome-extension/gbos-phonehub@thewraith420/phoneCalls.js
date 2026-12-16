@@ -55,6 +55,19 @@ function placePairWindows() {
     });
 }
 
+// Both pairing screens are on their way: open this PC's half, put the two side by side and say what to do.
+function showPairScreens() {
+    try {
+        GLib.spawn_command_line_async('gnome-control-center bluetooth');
+    } catch (_e) {
+        // the message below says where to go
+    }
+    placePairWindows();
+    Main.notify('Pair your phone',
+        'In the phone window, open Connected devices → Pair new device (forget this PC there first if it is ' +
+        'listed). Then pick your phone in this PC\'s Bluetooth settings.');
+}
+
 const VERTICAL = Clutter.Orientation?.VERTICAL !== undefined
     ? {orientation: Clutter.Orientation.VERTICAL} : {vertical: true};
 
@@ -349,9 +362,10 @@ function _looksLikeNumber(s) {
  */
 export const CallDialog = GObject.registerClass(
 class CallDialog extends ModalDialog.ModalDialog {
-    _init({sock, bt, mode = 'call'}) {
+    _init({sock, bt, mode = 'call', unlock = null}) {
         super._init({styleClass: 'gbos-call-dialog'});
         this._sock = sock;
+        this._unlock = unlock;     // unlock(then): the extension's PIN prompt for a locked phone
         this._mode = mode;
         this._contacts = [];
         this._busy = false;
@@ -482,6 +496,18 @@ class CallDialog extends ModalDialog.ModalDialog {
             if (this._gone)
                 return;
             if (!reply?.ok) {
+                if (reply?.locked && this._unlock) {
+                    // the PIN prompt takes over; this dialog is gone by the time the phone is unlocked
+                    const sock = this._sock;
+                    this.close();
+                    this._unlock(() => bridgeRequest(sock, {t: 'callui', op: 'pair'}, again => {
+                        if (again?.ok)
+                            showPairScreens();
+                        else
+                            Main.notify('Pair your phone', again?.error || 'The phone bridge did not answer.');
+                    }));
+                    return;
+                }
                 this._status.text = reply?.error || 'The phone bridge did not answer.';
                 return;
             }
@@ -497,15 +523,7 @@ class CallDialog extends ModalDialog.ModalDialog {
                 return;
             }
             this.close();
-            try {
-                GLib.spawn_command_line_async('gnome-control-center bluetooth');
-            } catch (_e) {
-                // the message below says where to go
-            }
-            placePairWindows();
-            Main.notify('Pair your phone',
-                'In the phone window, open Connected devices → Pair new device (forget this PC there first if it is ' +
-                'listed). Then pick your phone in this PC\'s Bluetooth settings.');
+            showPairScreens();
         });
     }
 

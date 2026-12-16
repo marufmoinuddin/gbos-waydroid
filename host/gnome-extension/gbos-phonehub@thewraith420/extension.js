@@ -1454,7 +1454,8 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
     _openCallDialog(mode) {
         this.menu.close();
         this._callDialog?.close();
-        const dialog = new CallDialog({sock: this._bridgeSock, bt: this._callSection?.bt ?? false, mode});
+        const dialog = new CallDialog({sock: this._bridgeSock, bt: this._callSection?.bt ?? false, mode,
+            unlock: then => this._unlockInPocket(then, null, 'its Bluetooth settings')});
         dialog.connect('closed', () => {
             if (this._callDialog === dialog)
                 this._callDialog = null;

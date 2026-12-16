@@ -789,7 +789,7 @@ class Bridge:
             opened = {}
         if opened.get("status") != "opened":
             err = opened.get("error", "")
-            return {"ok": False, "error":
+            return {"ok": False, "locked": err == "phone_locked", "error":
                     "Unlock your phone, then press Pair phone again." if err == "phone_locked" else
                     "Too many phone windows are open. Close one, then press Pair phone again." if err == "offstage_full"
                     else "Could not open your phone on this PC. Check that it is linked, then try again."}
