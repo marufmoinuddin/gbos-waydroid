@@ -372,6 +372,23 @@ note_kick_result() {
   fi
 }
 
+# The backoffs are about the GBOS that failed. This process outlives a GBOS restart, so without this a restart made to
+# fix the link would sit out the rest of a 30 min wait. A boot is told apart by the start time of Android's init.
+BOOT_SEEN=""
+reset_backoff_on_new_boot() {
+  local b
+  b=$(A shell "cut -d' ' -f22 /proc/1/stat" 2>/dev/null | tr -d '\r')
+  [ -n "$b" ] && [ "$b" != "$BOOT_SEEN" ] || return 0
+  if [ -n "$BOOT_SEEN" ] && [ $((kick_fail_streak + cast_repair_streak + inplace_repair_streak)) -gt 0 ]; then
+    log "GBOS has restarted since the link last failed to come up; not waiting out the old backoff."
+  fi
+  BOOT_SEEN=$b
+  kick_fail_streak=0; next_kick_after=0
+  cast_repair_streak=0; next_cast_repair_after=0
+  inplace_repair_streak=0; next_inplace_repair_after=0
+  discovery_backoff=120
+}
+
 log "Starting GBOS Cross-Device link keeper..."
 VERSION_CHECKED=0
 LID_MODE_LOGGED=""
@@ -458,6 +475,7 @@ check_cds_version() {   # once per keeper start, after the container is reachabl
 
 while true; do
   wait_container
+  reset_backoff_on_new_boot
   check_cds_version
   log_lid_mode
   ensure_gms_lan_route
