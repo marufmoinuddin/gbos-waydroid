@@ -376,6 +376,10 @@ service vendor.bluetooth-1-1 /system/bin/sh /system/bin/gb-bthal.sh
     user root
     group root bluetooth
 
+# The Android 17 vendor image's sensors HAL invents sensors: run without any. See /system/bin/gb-nosensors.sh.
+on post-fs-data
+    exec - root root -- /system/bin/sh /system/bin/gb-nosensors.sh
+
 # Fake Wi-Fi (HAL stub + wificond stub), see /system/bin/gb-wifi.sh. Registers IWifi/default (declared in
 # /vendor/etc/vintf/manifest/android.hardware.wifi.xml) and wifinl80211 so Android's Wi-Fi service can reach "enabled".
 service gb-wifi /system/bin/sh /system/bin/gb-wifi.sh

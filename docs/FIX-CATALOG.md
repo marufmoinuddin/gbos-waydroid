@@ -186,6 +186,8 @@ source now uses 1080.
    declared HAL (`Waited one second for android.hardware.bluetooth.audio...` once a second in logcat). `gb-bthal.sh` bind-mounts an empty manifest over that one declaration before the stack starts.
 7. **GBOS locked itself whenever another window was used** (Android 17 vendor image; not Bluetooth, noted here with its sibling): the new hwcomposer sends `KEY_SLEEP` after the window has been unfocused for
    `persist.waydroid.unfocused_doze_ms` (default 10000). `gb-firstboot.sh` sets it to `0`, which disables the feature.
+8. **Invented sensors** (same image; also noted here): its sensors HAL is AOSP's example implementation, with an accelerometer, proximity, hinge angle and more that do not exist. `gb-nosensors.sh` covers the
+   declaration and stops the service before the framework starts, so GBOS has no sensors, as before.
 *Where:* `host/system/gb-bt-bridge.py`, `android/bthal_app`, `recipe/gb-bthal.sh`, `recipe/zzz-googlebook-waydroid.rc`. *Status:* verified (a real adapter works, Quick Share confirmed). A cold boot can still lose the race
 described in 4; restarting `vendor.bluetooth-1-1` after boot picks the real adapter.
 
