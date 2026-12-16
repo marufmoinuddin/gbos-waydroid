@@ -123,10 +123,26 @@ function watchForPairing(onPaired, bus = Gio.DBus.system) {
 }
 // --- end of pairing watch
 
+// Pairing is done: the two windows that were opened for it go, so the dialer comes back to a clear screen.
+function closePairWindows() {
+    if (_pairPlaceId) {
+        GLib.source_remove(_pairPlaceId);
+        _pairPlaceId = 0;
+    }
+    for (const actor of global.get_window_actors()) {
+        const win = actor.meta_window;
+        if ([PAIR_SETTINGS_WM, PAIR_PHONE_WM].includes(win.get_wm_class()))
+            win.delete(global.get_current_time());
+    }
+}
+
 // Both pairing screens are on their way: open this PC's half, put the two side by side and say what to do.
 function showPairScreens(onPaired) {
     if (onPaired)
-        watchForPairing(onPaired);
+        watchForPairing(() => {
+            closePairWindows();
+            onPaired();
+        });
     try {
         GLib.spawn_command_line_async('gnome-control-center bluetooth');
     } catch (_e) {
