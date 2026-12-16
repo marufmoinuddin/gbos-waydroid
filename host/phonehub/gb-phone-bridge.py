@@ -756,8 +756,10 @@ class Bridge:
                     # Placing a call (and the Call dialog opening) connects the phone first if it is not. That waits
                     # on the radio, so it runs on this client's own thread, not the main loop.
                     error = self.calls.connect_phone() if op == "connect" or op.startswith("dial:") else ""
-                    if error:
-                        reply = {"ok": False, "error": error, "repair": error == gb_phone_calls.REPAIRING}
+                    if op in ("pairinfo", "pair"):
+                        reply = self.pair_request(op)
+                    elif error:
+                        reply = {"ok": False, "error": error}
                     elif op == "connect":
                         reply = _on_main(lambda: self._publish_calls() or {"ok": True})
                     else:
@@ -768,6 +770,35 @@ class Bridge:
                     reply = {"ok": bool(t == "dwctl" and self.send(m))}
                 f.write(json.dumps(reply).encode() + b"\n")
                 f.flush()
+
+    def pair_request(self, op):
+        """The dialer's Pair phone button. "pairinfo": is there an old pairing to forget. "pair" (after the person's
+        yes): open the phone's Settings in a window here, then forget the old pairing. In that order, so a phone that
+        cannot be reached or is locked leaves the pairing as it was."""
+        try:
+            phones = self.calls.paired_phones()
+        except GLib.Error:
+            return {"ok": False, "error": "Bluetooth is not available on this PC."}
+        if op == "pairinfo":
+            return {"ok": True, "paired": len(phones)}
+        try:
+            with socket.create_connection(("127.0.0.1", 8092), timeout=15) as s:
+                s.sendall(b"OPEN_APP com.android.settings\n")
+                opened = json.loads(s.recv(1024).decode() or "{}")
+        except (OSError, ValueError):
+            opened = {}
+        if opened.get("status") != "opened":
+            err = opened.get("error", "")
+            return {"ok": False, "error":
+                    "Unlock your phone, then press Pair phone again." if err == "phone_locked" else
+                    "Too many phone windows are open. Close one, then press Pair phone again." if err == "offstage_full"
+                    else "Could not open your phone on this PC. Check that it is linked, then try again."}
+        if len(phones) == 1:           # with several phones paired, which one is stale is for the person to say
+            try:
+                self.calls.forget(*phones[0])
+            except GLib.Error as e:
+                log(f"bluetooth: could not forget the old pairing: {e.message}")
+        return {"ok": True}
 
     @staticmethod
     def _save_icon(pkg, b64):

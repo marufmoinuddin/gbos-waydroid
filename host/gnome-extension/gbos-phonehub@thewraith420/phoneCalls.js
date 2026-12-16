@@ -8,9 +8,52 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+
+const PAIR_SETTINGS_WM = 'org.gnome.Settings';
+const PAIR_PHONE_WM = 'com.gbos.offstage.app_com_android_settings';
+let _pairPlaceId = 0;
+
+// Puts the two pairing windows side by side: this PC's Bluetooth settings on the left, the phone's Settings on the
+// right. Only the compositor can place windows on Wayland. They are placed when both are up and again if one changes
+// size (the phone window turns portrait with its first frame), never because one moved: a drag is the person's.
+function placePairWindows() {
+    if (_pairPlaceId)
+        GLib.source_remove(_pairPlaceId);
+    let ticks = 0, settled = 0, sizes = '';
+    _pairPlaceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
+        const wins = global.get_window_actors().map(a => a.meta_window);
+        const left = wins.find(w => w.get_wm_class() === PAIR_SETTINGS_WM);
+        const right = wins.find(w => w.get_wm_class() === PAIR_PHONE_WM);
+        if (left && right) {
+            settled++;
+            const l = left.get_frame_rect(), r = right.get_frame_rect();
+            const now = `${l.width}x${l.height} ${r.width}x${r.height}`;
+            if (now !== sizes) {
+                for (const w of [left, right]) {
+                    if (w.maximized_horizontally || w.maximized_vertically)
+                        w.unmaximize(3);           // both directions
+                }
+                const area = left.get_work_area_current_monitor();
+                const gap = 16;
+                const rw = Math.min(r.width, Math.floor((area.width - gap) / 2));
+                const lw = Math.min(l.width, area.width - gap - rw);
+                const lh = Math.min(l.height, area.height), rh = Math.min(r.height, area.height);
+                const x = area.x + Math.floor((area.width - lw - gap - rw) / 2);
+                left.move_resize_frame(true, x, area.y + Math.floor((area.height - lh) / 2), lw, lh);
+                right.move_resize_frame(true, x + lw + gap, area.y + Math.floor((area.height - rh) / 2), rw, rh);
+                sizes = `${lw}x${lh} ${rw}x${rh}`;
+            }
+        }
+        if (++ticks < 40 && settled < 15)
+            return GLib.SOURCE_CONTINUE;
+        _pairPlaceId = 0;
+        return GLib.SOURCE_REMOVE;
+    });
+}
 
 const VERTICAL = Clutter.Orientation?.VERTICAL !== undefined
     ? {orientation: Clutter.Orientation.VERTICAL} : {vertical: true};
@@ -332,6 +375,13 @@ class CallDialog extends ModalDialog.ModalDialog {
         this._sub.clutter_text.line_wrap = true;
         titles.add_child(this._sub);
         header.add_child(titles);
+        if (mode === 'call') {
+            // For when Call says the phone needs pairing again.
+            this._pairBtn = new St.Button({label: 'Pair phone', style_class: 'gbos-call-chip', can_focus: true,
+                y_align: Clutter.ActorAlign.CENTER});
+            this._pairBtn.connect('clicked', () => this._pair());
+            header.add_child(this._pairBtn);
+        }
         // The mic, as GNOME's own mic mute has it: shown before a call too, since a call placed here uses it.
         this._micBtn = new St.Button({style_class: 'gbos-call-chip', can_focus: true,
             y_align: Clutter.ActorAlign.CENTER});
@@ -413,11 +463,49 @@ class CallDialog extends ModalDialog.ModalDialog {
             if (this._gone)
                 return;
             this._sub.text = reply?.ok ? CALL_SUBTITLE : (reply?.error ?? 'The phone bridge did not answer.');
-            if (reply?.repair) {
-                this._stepAside();
+            this._loadContacts();
+        });
+    }
+
+    // Sets up both screens for pairing: the phone's Settings in a window here (the phone is only findable while its
+    // "Pair new device" page is open) and GNOME's Bluetooth settings. An old pairing is forgotten first, and only after
+    // a second press. This modal window would sit over both, so it closes once they are on their way.
+    _pair() {
+        if (this._pairing)
+            return;
+        this._pairing = true;
+        const op = this._pairArmed ? 'pair' : 'pairinfo';
+        if (op === 'pair')
+            this._status.text = 'Opening your phone…';
+        bridgeRequest(this._sock, {t: 'callui', op}, reply => {
+            this._pairing = false;
+            if (this._gone)
+                return;
+            if (!reply?.ok) {
+                this._status.text = reply?.error || 'The phone bridge did not answer.';
                 return;
             }
-            this._loadContacts();
+            if (op === 'pairinfo') {
+                this._pairArmed = true;
+                if (reply.paired > 0) {
+                    this._pairBtn.label = 'Forget and pair';
+                    this._status.text = 'This forgets the old pairing with your phone on this PC, then opens both ' +
+                        'Bluetooth screens. Press Forget and pair to go on.';
+                } else {
+                    this._pair();
+                }
+                return;
+            }
+            this.close();
+            try {
+                GLib.spawn_command_line_async('gnome-control-center bluetooth');
+            } catch (_e) {
+                // the message below says where to go
+            }
+            placePairWindows();
+            Main.notify('Pair your phone',
+                'In the phone window, open Connected devices → Pair new device (forget this PC there first if it is ' +
+                'listed). Then pick your phone in this PC\'s Bluetooth settings.');
         });
     }
 
@@ -563,23 +651,6 @@ class CallDialog extends ModalDialog.ModalDialog {
                 return;
             }
             this._status.text = reply?.error || 'The phone bridge did not answer.';
-            if (reply?.repair)
-                this._stepAside();
-        });
-    }
-
-    // A pairing question is waiting as a notification, and this modal window would keep it from being clicked.
-    _stepAside() {
-        this._status.text = this._sub.text;
-        this._asideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2500, () => {
-            this._asideId = 0;
-            if (!this._gone)
-                this.close();
-            return GLib.SOURCE_REMOVE;
-        });
-        this.connect('destroy', () => {
-            if (this._asideId)
-                GLib.source_remove(this._asideId);
         });
     }
 });
