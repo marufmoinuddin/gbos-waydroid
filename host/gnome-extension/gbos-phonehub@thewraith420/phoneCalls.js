@@ -55,8 +55,78 @@ function placePairWindows() {
     });
 }
 
+// --- pairing watch: after Pair phone, hear BlueZ say that a phone has finished pairing
+const HFP_AG_UUID = '0000111f-0000-1000-8000-00805f9b34fb';
+const PAIR_WATCH_S = 300;         // how long the person has to finish pairing
+let _pairWatch = null;
+
+export function stopPairWatch() {
+    const w = _pairWatch;
+    _pairWatch = null;
+    if (!w)
+        return;
+    w.bus.signal_unsubscribe(w.sub);
+    for (const id of [...w.polls.values(), w.timer, w.done]) {
+        if (id)
+            GLib.source_remove(id);
+    }
+}
+
+// Calls onPaired once, a moment after a device that does hands-free calls becomes paired. A new pairing lists what the
+// device can do only after a second or two, so each newly paired device is asked for a while before it is passed over.
+function watchForPairing(onPaired, bus = Gio.DBus.system) {
+    stopPairWatch();
+    const w = {bus, sub: 0, timer: 0, done: 0, polls: new Map()};
+    _pairWatch = w;
+    const found = () => {
+        for (const id of w.polls.values())
+            GLib.source_remove(id);
+        w.polls.clear();
+        w.done = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2000, () => {
+            w.done = 0;
+            stopPairWatch();
+            onPaired();
+            return GLib.SOURCE_REMOVE;
+        });
+    };
+    const check = path => {
+        let tries = 0;
+        w.polls.set(path, GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+            bus.call('org.bluez', path, 'org.freedesktop.DBus.Properties', 'GetAll',
+                new GLib.Variant('(s)', ['org.bluez.Device1']), null, Gio.DBusCallFlags.NONE, 3000, null, (b, res) => {
+                    let props;
+                    try {
+                        [props] = b.call_finish(res).recursiveUnpack();
+                    } catch (_e) {
+                        return;
+                    }
+                    if (_pairWatch === w && !w.done && props.Paired && props.UUIDs?.includes(HFP_AG_UUID))
+                        found();
+                });
+            if (++tries < 30)
+                return GLib.SOURCE_CONTINUE;
+            w.polls.delete(path);
+            return GLib.SOURCE_REMOVE;
+        }));
+    };
+    w.sub = bus.signal_subscribe('org.bluez', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', null,
+        'org.bluez.Device1', Gio.DBusSignalFlags.NONE, (_c, _s, path, _i, _sig, params) => {
+            const [, changed] = params.recursiveUnpack();
+            if (changed.Paired === true && !w.done && !w.polls.has(path))
+                check(path);
+        });
+    w.timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, PAIR_WATCH_S, () => {
+        w.timer = 0;
+        stopPairWatch();
+        return GLib.SOURCE_REMOVE;
+    });
+}
+// --- end of pairing watch
+
 // Both pairing screens are on their way: open this PC's half, put the two side by side and say what to do.
-function showPairScreens() {
+function showPairScreens(onPaired) {
+    if (onPaired)
+        watchForPairing(onPaired);
     try {
         GLib.spawn_command_line_async('gnome-control-center bluetooth');
     } catch (_e) {
@@ -362,10 +432,11 @@ function _looksLikeNumber(s) {
  */
 export const CallDialog = GObject.registerClass(
 class CallDialog extends ModalDialog.ModalDialog {
-    _init({sock, bt, mode = 'call', unlock = null}) {
+    _init({sock, bt, mode = 'call', unlock = null, onPaired = null}) {
         super._init({styleClass: 'gbos-call-dialog'});
         this._sock = sock;
         this._unlock = unlock;     // unlock(then): the extension's PIN prompt for a locked phone
+        this._onPaired = onPaired; // the phone finished pairing, after Pair phone
         this._mode = mode;
         this._contacts = [];
         this._busy = false;
@@ -498,11 +569,11 @@ class CallDialog extends ModalDialog.ModalDialog {
             if (!reply?.ok) {
                 if (reply?.locked && this._unlock) {
                     // the PIN prompt takes over; this dialog is gone by the time the phone is unlocked
-                    const sock = this._sock;
+                    const sock = this._sock, onPaired = this._onPaired;
                     this.close();
                     this._unlock(() => bridgeRequest(sock, {t: 'callui', op: 'pair'}, again => {
                         if (again?.ok)
-                            showPairScreens();
+                            showPairScreens(onPaired);
                         else
                             Main.notify('Pair your phone', again?.error || 'The phone bridge did not answer.');
                     }));
@@ -523,7 +594,7 @@ class CallDialog extends ModalDialog.ModalDialog {
                 return;
             }
             this.close();
-            showPairScreens();
+            showPairScreens(this._onPaired);
         });
     }
 

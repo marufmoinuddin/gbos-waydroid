@@ -16,7 +16,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {DeskWidgets} from './deskWidgets.js';
-import {CallSection, CallDialog} from './phoneCalls.js';
+import {CallSection, CallDialog, stopPairWatch} from './phoneCalls.js';
 
 const DEFAULT_BRIDGE_IP = '127.0.0.1';
 // The PIN prompt, offered to the phone-link scripts (the Continue launcher, notification clicks), which cannot show a
@@ -1455,7 +1455,11 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
         this.menu.close();
         this._callDialog?.close();
         const dialog = new CallDialog({sock: this._bridgeSock, bt: this._callSection?.bt ?? false, mode,
-            unlock: then => this._unlockInPocket(then, null, 'its Bluetooth settings')});
+            unlock: then => this._unlockInPocket(then, null, 'its Bluetooth settings'),
+            onPaired: () => {
+                if (!this._destroyed && !this._callDialog)
+                    this._openCallDialog('call');
+            }});
         dialog.connect('closed', () => {
             if (this._callDialog === dialog)
                 this._callDialog = null;
@@ -2181,6 +2185,7 @@ class GbosPhoneHubIndicator extends PanelMenu.Button {
             GLib.Source.remove(this._pocketKeepId);
             this._pocketKeepId = 0;
         }
+        stopPairWatch();
         if (this._pinDialog) {
             this._pinDialog.close();
             this._pinDialog = null;
