@@ -64,8 +64,8 @@ function showPairScreens() {
     }
     placePairWindows();
     Main.notify('Pair your phone',
-        'In the phone window, open Connected devices → Pair new device (forget this PC there first if it is ' +
-        'listed). Then pick your phone in this PC\'s Bluetooth settings.');
+        'When the phone window shows Pair new device (if it doesn\'t, open Connected devices → Pair new device), ' +
+        'pick your phone in this PC\'s Bluetooth settings.');
 }
 
 const VERTICAL = Clutter.Orientation?.VERTICAL !== undefined

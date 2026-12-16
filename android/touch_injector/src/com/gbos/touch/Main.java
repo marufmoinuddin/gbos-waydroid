@@ -405,7 +405,7 @@ public class Main {
                 ShellCast.updateHost(s.getInetAddress().getHostAddress(), false);
                 String v = p[1];
                 try {
-                    if (v.equals("ping")) { out.write("pong v62 key fg close scroll cast rediscover privacy keyframe vwatch lockprompt vscreen osize agentport waitok phonesize pocket battery dnd ring unlock desktop tablet desktopshade desktophome audioroute mirrorportrait offstage2 offstageaudio offstagemulti offstagemodes offstagephonesize offstagephonedpi offstageallphonedpi files tlsunlock authdiscover applaptop tlscontrol applocal multipc appspull multipcnotifs offstagenotif offstagetakeover offstagephonetakeover netmove peerfind offstagemovetask desktopwindows widgetbind desktop300 desktopnav rightclick latency frameend desktopbare btdevices btnearby btcaseclosed dwidgetmove\n".getBytes()); out.flush(); }
+                    if (v.equals("ping")) { out.write("pong v63 key fg close scroll cast rediscover privacy keyframe vwatch lockprompt vscreen osize agentport waitok phonesize pocket battery dnd ring unlock desktop tablet desktopshade desktophome audioroute mirrorportrait offstage2 offstageaudio offstagemulti offstagemodes offstagephonesize offstagephonedpi offstageallphonedpi files tlsunlock authdiscover applaptop tlscontrol applocal multipc appspull multipcnotifs offstagenotif offstagetakeover offstagephonetakeover netmove peerfind offstagemovetask desktopwindows widgetbind desktop300 desktopnav rightclick latency frameend desktopbare btdevices btnearby btcaseclosed dwidgetmove offstagepage\n".getBytes()); out.flush(); }
                     else if (v.equals("target") && p.length >= 3) {
                         if ("mirror".equals(p[2])) {
                             CONN_TARGET.set(1);
@@ -513,6 +513,9 @@ public class Main {
                             } else if ("launch".equals(act) && p.length >= 6) {
                                 ShellCast.updateHost(peerIp, true);
                                 OffstageStream.launchAppIfOwner(p[4], peerIp, p[5]);
+                            } else if ("page".equals(act) && p.length >= 6) {
+                                ShellCast.updateHost(peerIp, true);
+                                OffstageStream.openPageIfOwner(p[4], peerIp, p[5]);
                             } else if ("notif".equals(act) && p.length >= 6) {
                                 ShellCast.updateHost(peerIp, true);
                                 OffstageStream.openNotifIfOwner(p[4], peerIp, p[5]);

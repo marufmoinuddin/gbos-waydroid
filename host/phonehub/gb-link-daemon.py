@@ -470,6 +470,16 @@ def _open_offstage_popout(pkg, return_home=False, notif_key=None):
     _spawn_window(args)
 
 
+def _open_bt_pairing_page(sid):
+    """Once the Settings window's session is up on the phone, ask the helper for its "Pair new device" page."""
+    for _ in range(40):
+        st = _helper_cast("offstage2 status") or ""
+        if f" {sid}:" in st:
+            _helper_cast(f"offstage2 page {sid} btpair")
+            return
+        time.sleep(0.25)
+
+
 def _open_app_in_cast(pkg, force_standalone=False):
     return _wake_and_start_ambient(
         "am start --user 10 -f 0x10008000 -n com.google.ambient.streaming/"
@@ -572,6 +582,23 @@ def handle_client(conn, addr):
                     conn.sendall((json.dumps({"status": "opened", "pkg": arg}) + "\n").encode())
                 else:
                     conn.sendall((json.dumps({"error": err or "phone_unreachable"}) + "\n").encode())
+        elif verb == "OPEN_BT_PAIRING":
+            # The dialer's Pair phone: the phone's Settings in a window here, on "Pair new device". A helper from before
+            # v63 cannot open a page, and the window then shows Settings' first screen ("page": false).
+            pkg = "com.android.settings"
+            mode, err = _native_offstage_status(pkg)
+            full = _offstage_full(pkg) if mode == "ok" else None
+            if full:
+                conn.sendall((json.dumps(full) + "\n").encode())
+            elif mode == "ok":
+                page = _helper_supports("offstagepage")
+                _open_offstage_popout(pkg, return_home=False)
+                if page:
+                    threading.Thread(target=_open_bt_pairing_page, args=(_offstage_sid(pkg),), daemon=True,
+                                     name="gb-bt-pairing-page").start()
+                conn.sendall((json.dumps({"status": "opened", "pkg": pkg, "page": page}) + "\n").encode())
+            else:
+                conn.sendall((json.dumps({"error": err or "phone_unreachable"}) + "\n").encode())
         elif verb == "OPEN_POPOUT":
             if not re.fullmatch(r"[A-Za-z0-9._]{1,256}", arg):
                 conn.sendall(b'{"error":"invalid_package"}\n')

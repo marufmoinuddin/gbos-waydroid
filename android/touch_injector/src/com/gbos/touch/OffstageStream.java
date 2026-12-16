@@ -216,6 +216,13 @@ final class OffstageStream {
         launchAppIfOwner(sid, null, pkg);
     }
 
+    /** Open one of the known pages of the phone's Settings on a Settings session's display (see Session.openPage). */
+    static synchronized void openPageIfOwner(String sid, String peerIp, String page) {
+        Session s = SESSIONS.get(sanitizeSid(sid));
+        if (s == null || !ownsSession(s, peerIp)) return;
+        s.openPage(page);
+    }
+
     static synchronized void launchAppIfOwner(String sid, String peerIp, String pkg) {
         String id = sanitizeSid(sid);
         Session s = SESSIONS.get(id);
@@ -368,6 +375,29 @@ final class OffstageStream {
                     if (active && d >= 0) VirtualScreen.openOnDisplay(d, pkg);
                 }
             }, "gb-offstage-launch-" + sid);
+            t.setDaemon(true);
+            t.start();
+        }
+
+        /**
+         * "btpair": Settings' "Pair new device" page, which is what makes the phone findable while it is open. Only named
+         * pages can be asked for, never an arbitrary intent. Waits for the display and for the app's own launch to land
+         * first, or that launch would cover the page.
+         */
+        void openPage(final String page) {
+            if (!"app".equals(mode) || !"btpair".equals(page) || !"com.android.settings".equals(curPkg)) return;
+            Thread t = new Thread(new Runnable() {
+                public void run() {
+                    for (int i = 0; i < 60 && displayId < 0 && active; i++) ShellCast.sleepMs(100);
+                    for (int i = 0; i < 40 && active && displayId >= 0
+                            && !"com.android.settings".equals(Main.topPackageOnDisplay(displayId)); i++) ShellCast.sleepMs(150);
+                    ShellCast.sleepMs(700);
+                    int d = displayId;
+                    if (!active || d < 0) return;
+                    lastLaunchMs = System.currentTimeMillis();
+                    VirtualScreen.openSettingsAction(d, "android.settings.BLUETOOTH_PAIRING_SETTINGS");
+                }
+            }, "gb-offstage-page-" + sid);
             t.setDaemon(true);
             t.start();
         }

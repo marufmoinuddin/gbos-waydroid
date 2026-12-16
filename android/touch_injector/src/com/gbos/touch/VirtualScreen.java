@@ -379,6 +379,12 @@ final class VirtualScreen {
         }
     }
 
+    /** Start a page of the phone's Settings on a display. `action` comes from the helper's own list, never the wire. */
+    static void openSettingsAction(int displayId, String action) {
+        String out = shOut("am start --display " + displayId + " -a " + action + " -p com.android.settings");
+        System.out.println("VSCREEN " + action + " on display " + displayId + ": " + out.trim());
+    }
+
     /**
      * Open pkg on an Offstage display showing what the phone has open for it, not the app's start page: the phone's
      * own task for pkg (the one on the phone's screen first) is moved to the display as it is, page and all. FOUND

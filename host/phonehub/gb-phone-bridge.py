@@ -783,7 +783,7 @@ class Bridge:
             return {"ok": True, "paired": len(phones)}
         try:
             with socket.create_connection(("127.0.0.1", 8092), timeout=15) as s:
-                s.sendall(b"OPEN_APP com.android.settings\n")
+                s.sendall(b"OPEN_BT_PAIRING\n")
                 opened = json.loads(s.recv(1024).decode() or "{}")
         except (OSError, ValueError):
             opened = {}
