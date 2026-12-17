@@ -387,13 +387,88 @@ reset_backoff_on_new_boot() {
   cast_repair_streak=0; next_cast_repair_after=0
   inplace_repair_streak=0; next_inplace_repair_after=0
   discovery_backoff=120
+  last_loop_check=0
+  last_loop_recover=0
 }
 
 log "Starting GBOS Cross-Device link keeper..."
 VERSION_CHECKED=0
 LID_MODE_LOGGED=""
+last_loop_check=0
+last_loop_recover=0
+
+# Play services has a connection to the phone over Wi-Fi right now (its other connections go to Google).
+phone_transport_up() {
+  A shell 'ss -tnp state established' 2>/dev/null | tr -d '\r' | grep 'android\.gms' \
+    | awk '{n = split($4, p, ":"); ip = $4; gsub(/^\[?(::ffff:)?|\]?:[0-9]+$/, "", ip)
+            if (p[n] !~ /^(443|5228|5229|5230)$/ && ip ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/) f = 1}
+           END {exit !f}'
+}
+
+# Detect the 45-second upgrade loop (FIX-CATALOG 41): Play services keeps the Wi-Fi connection open for its own channel
+# while ambient's discovery session misses the LOW -> HIGH bandwidth transition and times out every ~45s (during which
+# its notification still reads Connected, then drops briefly to "Looking for your nearby devices").
+upgrade_loop_active() {
+  phone_transport_up || return 1
+  A shell "logcat -d -v epoch -s MultideviceSync Dtdi" 2>/dev/null | tr -d '\r' \
+    | awk -v since="$last_loop_recover" '
+        /Connection upgrade timed out for device|no callbacks registered.*appPackageName=com\.google\.ambient\.streaming/ {
+          if (($1 + 0) > since) found = 1
+        }
+        END { exit !found }'
+}
+
+# Dual reset when no cast window is open: warm-start ambient, drop Play services so the held Wi-Fi socket closes and
+# cannot orphan ambient past HIGH, then start ForegroundDiscoveryService once GMS is back so ambient catches LOW -> HIGH.
+recover_upgrade_loop() {
+  if [ -e "$APPCAST_LOCK" ] && [ "$(cat "$GB_RUN/gb-appcast-windows" 2>/dev/null || echo 1)" != 0 ]; then
+    return 1
+  fi
+  phone_nearby || return 1
+  last_loop_recover=$(date +%s)
+  log "Cross-Device stuck in 45s upgrade loop while Play services holds the Wi-Fi link; resetting both together..."
+  ensure_gms_lan_route
+  A shell "am force-stop $APP; sleep 1; am start-foreground-service --user 10 -n $SVC" >/dev/null 2>&1 || true
+  sleep 2
+  A shell "am force-stop com.google.android.gms" >/dev/null 2>&1 || true
+  local i p
+  for i in {1..30}; do
+    p=$(A shell "pidof com.google.android.gms" 2>/dev/null | tr -d '\r ' || true)
+    [ -n "$p" ] && break
+    sleep 0.5
+  done
+  if [ -n "$p" ]; then
+    sleep 1
+    A shell "am start-foreground-service --user 10 -n $SVC" >/dev/null 2>&1 || true
+  fi
+  ensure_gms_lan_route
+  local m
+  for m in {1..18}; do
+    is_connected && { log "Confirmed: Link re-established after dual reset."; break; }
+    sleep 5
+  done
+  return 0
+}
+
+maybe_recover_upgrade_loop() {
+  local now
+  now=$(date +%s)
+  [ $((now - last_loop_check)) -ge 30 ] || return 1
+  last_loop_check=$now
+  [ $((now - last_loop_recover)) -ge 300 ] || return 1
+  upgrade_loop_active || return 1
+  recover_upgrade_loop
+}
 
 kick_native() {
+  # Never restart the service on a connection that is up. MEASURED 2026-12-16 (FIX-CATALOG 41): the restarted session waits
+  # 45 s for an "upgraded to Wi-Fi" message that Play services only sends when the link changes to Wi-Fi. It already is,
+  # so the app gives up, shows "Looking for your nearby devices" for 5-10 s and starts over, for good. This keeper read
+  # those gaps as a lost link and kicked again (16 times in one hour). If waiting did not help, kick as before.
+  if [ $((kick_fail_streak + cast_repair_streak)) -eq 0 ] && phone_transport_up; then
+    log "The app says it is not connected, but the connection to the phone is up: leaving it alone."
+    return 0
+  fi
   log "Cross-Device not connected; starting discovery service natively (waydroid_lid open, no jdb)..."
   ensure_radio
   local pid
@@ -504,6 +579,9 @@ while true; do
 
   if [ -e "$APPCAST_LOCK" ]; then
     if is_connected; then
+      if [ "$(cat "$GB_RUN/gb-appcast-windows" 2>/dev/null || echo 1)" = 0 ] && maybe_recover_upgrade_loop; then
+        continue
+      fi
       PHONE_AWAY_LOGGED=0
       cast_repair_streak=0; next_cast_repair_after=0     # log the next time the phone leaves, not only the first
       inplace_repair_streak=0; next_inplace_repair_after=0
@@ -534,11 +612,14 @@ while true; do
     if [ "$(cat "$GB_RUN/gb-appcast-windows" 2>/dev/null || echo 1)" = 0 ]; then
       # No cast window open: run the full gate kick right away (independent of any open-window in-place backoff)
       # so closing the cast window recovers CDS immediately rather than waiting 4-30 min.
+      if maybe_recover_upgrade_loop; then
+        continue
+      fi
       if [ "$(date +%s)" -lt "$next_cast_repair_after" ]; then
         sleep 15
         continue
       fi
-      log "No cast window open and Cross-Device link is DOWN: running the full gate kick (AppCast re-attaches by itself)."
+      log "No cast window open and Cross-Device link is DOWN: repairing it (AppCast re-attaches by itself)."
       kick_auto 1
       for m in {1..12}; do is_connected && break; sleep 5; done
       if is_connected; then
@@ -574,6 +655,9 @@ while true; do
   fi
 
   if is_connected; then
+    if maybe_recover_upgrade_loop; then
+      continue
+    fi
     PHONE_AWAY_LOGGED=0
     # Steady state: connected and healthy, do not interfere! (Still check the radio, cheaply, so a stack that dies
     # later is noticed before the link does.)
@@ -590,6 +674,10 @@ while true; do
     continue
   fi
   PHONE_AWAY_LOGGED=0
+
+  if maybe_recover_upgrade_loop; then
+    continue
+  fi
 
   # No link: make sure there is a radio before kicking the discovery gate.
   ensure_radio

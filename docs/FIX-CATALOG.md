@@ -45,6 +45,7 @@ obfuscated and change between versions.
 | Memory use grows to ~100 background processes after boot | [37](#37-background-apps-pile-up-after-boot) |
 | `system_server` crashes after a wake: `ArrayIndexOutOfBoundsException` in `DevicePresenceProcessor` | [38](#38-system-crash-when-the-phone-reconnects-after-sleep) |
 | A closed app's window stays on the PC, frozen; `waydroid.open_windows` is 1 with no app open | [39](#39-a-closed-apps-window-stays-on-the-pc-frozen) |
+| Phone link drops every 45 s ("Looking for your nearby devices") while Wi-Fi socket stays up | [41](#41-phone-link-drops-every-45-seconds-looking-for-your-nearby-devices) |
 
 ---
 
@@ -541,6 +542,12 @@ address, so their code never runs), and select Google's translator in the vendor
 `ro.berberis.is_2nd_native_bridge=true`: with it, `init` mounts Google's ARM libraries over Houdini's. With it set to `false`, ARM apps crash at once.
 *Where:* `native/vdso-arm64.S`, `recipe/gbos-overlay.sh`, `build_vendor` in `recipe/gbos-image.sh`. *Status:* verified on one machine (Intel,
 Android 17 vendor): a JNI test fails with the image's library and passes with this one, and Tetris and Digimon Alysion (both Unity) run. Not tested: AMD, and the Android 16 vendor image.
+
+### 41. Phone link drops every 45 seconds ("Looking for your nearby devices")
+*Symptom:* the Cross-device notification flips between "Connected" and "Looking for your nearby devices" every ~45–60 s even though Play services' LAN socket to the phone stays established. `logcat` shows `[nbz] Connection upgrade timed out for device ... Timed out waiting for 45000 ms`, `More callbacks remain for device ... ignoring disconnect request`, and `Buffering the received message; no callbacks registered ... appPackageName=com.google.ambient.streaming`.
+*Cause:* both Play services (`com.google.android.gms`) and the Cross-device app (`com.google.ambient.streaming`) share Play services' `DtdiConnections` connection. When Play services upgrades the link to `WIFI_LAN` (`HIGH`) before `com.google.ambient.streaming` registers its capability listener (at boot, after `refresh_gms`, or when the service is restarted on a live connection), `DtdiConnections` sees bandwidth is requested as `ANY` (`Bandwidth is ANY; registering monitor but not upgrading`) and never emits a new `HIGH` event; `[nbz]` times out after 45 s, tries to disconnect, Play services refuses because its own channel is still open, and `[nbz]` retries in a permanent loop while `dumpsys notification` still reports `Connected` between timeouts.
+*Fix:* `gb-hub-link.sh` skips kicking `ForegroundDiscoveryService` when `phone_transport_up` sees an established Play services LAN socket (`kick_fail_streak + cast_repair_streak == 0`), and when no cast window is open (`maybe_recover_upgrade_loop` / `recover_upgrade_loop`), detects fresh `[nbz]` upgrade timeouts or unrouted `com.google.ambient.streaming` buffers on an active socket and resets both `com.google.ambient.streaming` and `com.google.android.gms` together so `ForegroundDiscoveryService` catches the fresh `LOW -> HIGH` upgrade cleanly (rate-limited to at most once every 300 s).
+*Where:* `host/phonehub/gb-hub-link.sh`. *Status:* verified live on one machine (dual reset re-established `com.google.ambient.streaming` channel and cleared the 45 s timeout loop).
 
 ---
 
