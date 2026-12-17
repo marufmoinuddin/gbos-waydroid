@@ -60,7 +60,7 @@ OUTPUTS = {
     # Needs java + smali/baksmali 2.5.2 in --tools (rewrites classes.dex; reproducible single-threaded).
     "services-gb.jar": (("erofs", "/system/framework/services.jar"),
                         [("srcdst", "patch-services-cdm-race.py")],
-                        "7e0f2dc8b0c909cbd775703c4b6a4e981691c988f1e078302df557b8de2e3c60"),
+                        "f77e335989574a19eb4a295354e3514561fcd882b638234399d5eee1a08a14db"),
 }
 
 

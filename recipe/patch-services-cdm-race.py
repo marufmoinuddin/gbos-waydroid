@@ -24,7 +24,8 @@ the RemoteCallbackList, so a second broadcast waits for the first. The listener 
 No other methods change. Each method's smali must match the known build exactly, otherwise this stops.
 
 Rewrites classes.dex with baksmali/smali 2.5.2 (single-threaded, so the result is reproducible) and repacks the
-jar with every other entry byte-identical. Needs java and the two jars in $GBOS_TOOLS (smali-2.5.2.jar,
+jar with every other entry's content identical. Entries are stored, not deflated, so the jar is byte-for-byte
+reproducible whatever zlib the host has (Arch ships zlib-ng, which deflates differently). Needs java and the two jars in $GBOS_TOOLS (smali-2.5.2.jar,
 baksmali-2.5.2.jar; the installer fetches them, see sources.lock). Scratch goes next to DST, never /tmp.
 """
 import os
@@ -197,7 +198,7 @@ def main():
         with zipfile.ZipFile(src) as a, zipfile.ZipFile(dst, "w") as out:
             for i in a.infolist():
                 zi = zipfile.ZipInfo(i.filename, i.date_time)
-                zi.compress_type = i.compress_type
+                zi.compress_type = zipfile.ZIP_STORED   # deflate output differs between zlib and zlib-ng; stored is identical everywhere
                 zi.external_attr = i.external_attr
                 out.writestr(zi, new_dex if i.filename == "classes.dex" else a.read(i.filename))
         with zipfile.ZipFile(src) as a, zipfile.ZipFile(dst) as b:
