@@ -322,6 +322,12 @@ build_vendor() {
   sed -e 's/^ro.vendor.product.cpu.abilist=.*/ro.vendor.product.cpu.abilist=x86_64,arm64-v8a/' \
       -e 's/^ro.vendor.product.cpu.abilist32=.*/ro.vendor.product.cpu.abilist32=/' \
       -e 's/^ro.zygote=.*/ro.zygote=zygote64/' "$mnt/build.prop" > "$tmp/build.prop"
+  # ARM apps: select Google's translator. The Android 16 vendor image sets these three lines itself; the Android 17 one
+  # does not, which leaves Googlebook's own default, Intel's Houdini, and Unity games hang in that (docs/FIX-CATALOG.md).
+  # The vendor's value wins over the system's.
+  sed -i -E '/^ro\.(dalvik\.vm\.native\.bridge|dalvik\.vm\.isa\.arm64|enable\.native\.bridge\.exec)=/d' "$tmp/build.prop"
+  printf '\n%s\n%s\n%s\n' ro.dalvik.vm.native.bridge=libndk_translation.so ro.dalvik.vm.isa.arm64=x86_64 \
+      ro.enable.native.bridge.exec=1 >> "$tmp/build.prop"
   cat "$tmp/build.prop" > "$mnt/build.prop"
 
   # 2) ODM build.prop: this is the real source of the lingering 32-bit x86 ABI. ODM has the highest
@@ -358,6 +364,7 @@ build_vendor() {
 
   # Verify (read-only).
   /sbin/debugfs -R "cat /build.prop" "$img" 2>/dev/null | grep -qE "^ro.zygote=zygote64$" || { echo "vendor build.prop patch failed"; return 1; }
+  /sbin/debugfs -R "cat /build.prop" "$img" 2>/dev/null | grep -qx "ro.dalvik.vm.native.bridge=libndk_translation.so" || { echo "selecting the ARM translator failed"; return 1; }
 }
 
 install_vendor() {

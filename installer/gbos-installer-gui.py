@@ -943,8 +943,9 @@ class Window(Adw.ApplicationWindow):
                  "is deleted. You can stop and start again: downloads resume.",
                  "Download")
         g = Adw.PreferencesGroup(title="Small Android programs",
-                                 description="Four small programs run inside Android: input-bridge and vpd-stub, and "
-                                             "libgb-sf-waydroid.so and libgb-hwc-waydroid.so for multi-window mode. "
+                                 description="Five small files run inside Android: input-bridge and vpd-stub, "
+                                             "libgb-sf-waydroid.so and libgb-hwc-waydroid.so for multi-window mode, "
+                                             "and libnative_bridge_vdso.so for ARM apps. "
                                              "Either way it is the same bytes: the NDK build is reproducible and the "
                                              "downloads are checked against prebuilt.sha256.")
         pre = Adw.ActionRow(title="Download the prebuilt ones from the release", subtitle="small, recommended")

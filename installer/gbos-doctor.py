@@ -223,6 +223,7 @@ BAKED_V02 = {
     "system/bin/gb-surfaceflinger.sh": "multi-window mode", "system/lib64/libgb-sf-waydroid.so": "multi-window mode",
     "system/bin/gb-hwcomposer.sh": "multi-window mode", "vendor/lib64/libgb-hwc-waydroid.so": "multi-window mode",
     "system/bin/gb-helpers.sh": "multi-window mode and Continue On", "system/etc/gb-helpers.jar": "multi-window mode and Continue On",
+    "system/lib64/berberis/arm64/libnative_bridge_vdso.so": "the ARM app fix",
 }
 
 
@@ -256,7 +257,7 @@ def check_overlay(a):
         warn("overlay", "%s not baked (missing %s)" % (" and ".join(feats), ", ".join(os.path.basename(f) for f in miss2)),
              "re-run Prepare, then stop GBOS and sudo ./gbos-overlay.sh")
     else:
-        ok("overlay", "multi-window and Continue On files are baked")
+        ok("overlay", "multi-window, Continue On and ARM app files are baked")
     # v0.3.0: services.jar with the companion-device race fixed (a Cross-Device reconnect used to crash system_server).
     if not os.path.isfile(os.path.join(lower, "system/framework/services.jar")):
         warn("overlay", "the Cross-Device reconnect crash fix is not baked (system/framework/services.jar)",

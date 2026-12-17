@@ -526,6 +526,22 @@ ghost goes about a second after Android removes the window. By hand: `setprop wa
 *Where:* `host/phonehub/gb-link-daemon.py` (`_HEADS_UP_SCRIPT`). *Status:* verified on one machine (Play Store, twice reproduced, once fixed).
 With another app window still open the leftover may stay until that one closes; not tested.
 
+### 40. ARM apps crash or hang
+*Symptom:* since recovery `17.CL3B.260622.301.R2`, ARM-only apps do not run. With Google's translator selected they abort on opening
+(`jni_trampolines.cc:319: CHECK failed: 0 != 0` in the crash log). With Intel's, a Unity game opens, then hangs with about 11 CPU cores busy.
+*Cause:* this image has two ARM translators. `ro.dalvik.vm.native.bridge` picks one.
+Google's (`libndk_translation.so`) looks up the table `native_bridge_jni_trampolines` in `libnative_bridge_vdso.so`, and the copy of
+that library in the image does not have it, so any app whose ARM library has `JNI_OnLoad` aborts. Intel's Houdini
+(`libhoudini.so`, the image's default) loads the game, but translates the same few code blocks over 100,000 times, fills
+its 132 MB code cache, and deadlocks while clearing it: one thread holds the only translator and waits for all others to pause, and
+others wait for the translator. Why it repeats them is unknown. The Android 16 vendor image selects Google's translator and the
+Android 17 one selects none, so the first should fail the first way (not tried) and the second fails the second way.
+*Fix:* build `libnative_bridge_vdso.so` from AOSP's source with the table added (415 stubs of 8 bytes; the translator hooks each
+address, so their code never runs), and select Google's translator in the vendor `build.prop`. Keep the image's
+`ro.berberis.is_2nd_native_bridge=true`: with it, `init` mounts Google's ARM libraries over Houdini's. With it set to `false`, ARM apps crash at once.
+*Where:* `native/vdso-arm64.S`, `recipe/gbos-overlay.sh`, `build_vendor` in `recipe/gbos-image.sh`. *Status:* verified on one machine (Intel,
+Android 17 vendor): a JNI test fails with the image's library and passes with this one, and Tetris and Digimon Alysion (both Unity) run. Not tested: AMD, and the Android 16 vendor image.
+
 ---
 
 ## Things that did not work (and why they are worth knowing)

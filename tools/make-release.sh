@@ -42,8 +42,8 @@ HAVE=$(sed -n 's/^Pkg.Revision *= *//p' "$NDK_DIR/source.properties" 2>/dev/null
 
 echo "== 3. build"
 mkdir -p "$OUT/prebuilt"
-make -s -C "$ROOT/native" OUT="$OUT/.build" NDK="$NDK_DIR" "$OUT/.build/input-bridge" "$OUT/.build/vpd-stub" "$OUT/.build/libgb-sf-waydroid.so" "$OUT/.build/libgb-hwc-waydroid.so" "$OUT/.build/vulkan.hybrid64.so" 2>&1 | grep -v -E 'warning|extern|\^|^ *[0-9]+ \|' || true
-cp "$OUT/.build/input-bridge" "$OUT/.build/vpd-stub" "$OUT/.build/libgb-sf-waydroid.so" "$OUT/.build/libgb-hwc-waydroid.so" "$OUT/prebuilt/"
+make -s -C "$ROOT/native" OUT="$OUT/.build" NDK="$NDK_DIR" "$OUT/.build/input-bridge" "$OUT/.build/vpd-stub" "$OUT/.build/libgb-sf-waydroid.so" "$OUT/.build/libgb-hwc-waydroid.so" "$OUT/.build/libnative_bridge_vdso.so" "$OUT/.build/vulkan.hybrid64.so" 2>&1 | grep -v -E 'warning|extern|\^|^ *[0-9]+ \|' || true
+cp "$OUT/.build/input-bridge" "$OUT/.build/vpd-stub" "$OUT/.build/libgb-sf-waydroid.so" "$OUT/.build/libgb-hwc-waydroid.so" "$OUT/.build/libnative_bridge_vdso.so" "$OUT/prebuilt/"
 if [ -n "$SHIM" ]; then
     [ -f "$SHIM" ] || { echo "no such file: $SHIM" >&2; exit 1; }
     cp "$SHIM" "$OUT/prebuilt/vulkan.hybrid64.so"; SHIMNOTE="the tested binary (linked with host gcc)"
@@ -53,7 +53,7 @@ fi
 rm -r "$OUT/.build"
 
 echo "== 4. checksums"
-( cd "$OUT/prebuilt" && sha256sum input-bridge vpd-stub libgb-sf-waydroid.so libgb-hwc-waydroid.so vulkan.hybrid64.so ) > "$OUT/SHA256SUMS"
+( cd "$OUT/prebuilt" && sha256sum input-bridge vpd-stub libgb-sf-waydroid.so libgb-hwc-waydroid.so libnative_bridge_vdso.so vulkan.hybrid64.so ) > "$OUT/SHA256SUMS"
 cat "$OUT/SHA256SUMS"
 if [ "$WRITE" = 1 ]; then
     {

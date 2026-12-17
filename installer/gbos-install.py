@@ -1144,7 +1144,8 @@ def copy_tree(src, dst):
 
 
 NATIVE_NDK = ["input-bridge", "vpd-stub"]
-NATIVE_NDK_OPT = ["libgb-sf-waydroid.so", "libgb-hwc-waydroid.so"]
+NATIVE_NDK_OPT = {"libgb-sf-waydroid.so": "multi-window shim unavailable", "libgb-hwc-waydroid.so": "multi-window shim unavailable",
+                  "libnative_bridge_vdso.so": "ARM apps will crash"}      # name: what is lost without it
 NATIVE_HOST = {"unlock-signin": "unlock-signin", "eval-js": "eval-js",
                "gb-dhcpd": "fakeap/gb-dhcpd", "gb-portrelay": "portrelay/gb-portrelay"}
 
@@ -1226,13 +1227,13 @@ def stage_native(a, W):
                 check_prebuilt(p, n, pre, strict=True)
                 staged_ndk.append(n)
             else:
-                say("note   %-18s not in prebuilt dir: skipped (multi-window shim unavailable)" % n)
+                say("note   %-18s not in prebuilt dir: skipped (%s)" % (n, NATIVE_NDK_OPT[n]))
         run(["make", "-C", os.path.join(ROOT, "native"), "OUT=" + out, "host"])
         ndk_src = a.prebuilt
     elif a.ndk:
         run(["make", "-C", os.path.join(ROOT, "native"), "OUT=" + out, "NDK=" + a.ndk, "all"])
         ndk_src = out
-        staged_ndk = NATIVE_NDK + NATIVE_NDK_OPT
+        staged_ndk = NATIVE_NDK + list(NATIVE_NDK_OPT)
         for n in staged_ndk:
             check_prebuilt(os.path.join(out, n), n, pre, strict=False)
     else:
