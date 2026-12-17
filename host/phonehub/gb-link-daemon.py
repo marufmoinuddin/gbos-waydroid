@@ -730,9 +730,17 @@ _HEADS_UP_SCRIPT = (
     '&& [ "$(getprop waydroid.open_windows 2>/dev/null)" = "0" ] '
     '&& ! dumpsys activity activities 2>/dev/null | grep -q "ActivityRecord{.*AppCastActivity"; then '
     'setprop waydroid.active_apps none; echo "parked stale ambient surface"; fi; '
-    'last=""; '
+    'last=""; seen=""; '
     'while true; do '
     'a=$(getprop waydroid.active_apps 2>/dev/null); '
+    # Android 17's Googlebook framework does not clear waydroid.active_apps when an app's last window closes (stock
+    # Waydroid's framework does). The compositor then keeps the closed window's last frame on the PC for good. So:
+    # once the named app has had a window and no app windows are left, reset it. "seen" avoids resetting it in the
+    # moment between "waydroid app launch" setting the name and the window existing.
+    'if [ -n "$a" ] && [ "$a" != none ] && [ "$a" != multi ] && [ "$a" != Waydroid ]; then '
+    'if dumpsys activity activities 2>/dev/null | grep -q "type=standard"; then seen="$a"; '
+    'elif [ "$seen" = "$a" ]; then setprop waydroid.active_apps none; echo "cleared the leftover window of $a"; seen=""; fi; '
+    'else seen=""; fi; '
     'if [ "$a" = "Waydroid" ]; then want=1; else want=0; fi; '
     'if [ "$want" != "$last" ]; then '
     'cur=$(settings get global heads_up_notifications_enabled 2>/dev/null); '

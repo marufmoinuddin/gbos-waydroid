@@ -44,6 +44,7 @@ obfuscated and change between versions.
 | Hundreds of apps killed in the first minutes after a start or wake, with swap nearly empty | [36](#36-android-kills-apps-all-through-startup-while-swap-is-nearly-empty) |
 | Memory use grows to ~100 background processes after boot | [37](#37-background-apps-pile-up-after-boot) |
 | `system_server` crashes after a wake: `ArrayIndexOutOfBoundsException` in `DevicePresenceProcessor` | [38](#38-system-crash-when-the-phone-reconnects-after-sleep) |
+| A closed app's window stays on the PC, frozen; `waydroid.open_windows` is 1 with no app open | [39](#39-a-closed-apps-window-stays-on-the-pc-frozen) |
 
 ---
 
@@ -511,6 +512,19 @@ and the copy itself can fail when the set changes under it. It only caught `Conc
 *Fix:* the handler catches `RuntimeException`.
 *Where:* `recipe/patch-services-cdm-race.py` (and the pinned result in `installer/derive_patched.py`). *Status:* built and
 installed; a race, so not provoked on purpose. It affects the Android 16 vendor image the same way.
+
+### 39. A closed app's window stays on the PC, frozen
+*Symptom:* an app opened from the PC's app menu (the Play Store, for example) is closed with its X, and its last frame stays
+on screen for good. Android has no window for it any more (`dumpsys activity` shows no standard task) but the
+compositor reports `waydroid.open_windows=1`, and logs `Making inactive window snapshot for <task>` over and over.
+*Cause:* launching an app from the PC sets `waydroid.active_apps` to its package. Stock Waydroid's framework clears that
+when the app's last window closes; Googlebook's does not (both vendor images), so the compositor keeps the window's
+last frame as a snapshot. App Cast windows were never affected because the link daemon resets the property for them.
+*Fix:* the in-container watcher in `gb-link-daemon.py` resets `waydroid.active_apps` to `none` once the named app has had
+a window and no app windows are left (it waits for the first window so it cannot fire between "launch" and "window"). The
+ghost goes about a second after Android removes the window. By hand: `setprop waydroid.active_apps none`.
+*Where:* `host/phonehub/gb-link-daemon.py` (`_HEADS_UP_SCRIPT`). *Status:* verified on one machine (Play Store, twice reproduced, once fixed).
+With another app window still open the leftover may stay until that one closes; not tested.
 
 ---
 
