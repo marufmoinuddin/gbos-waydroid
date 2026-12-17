@@ -21,6 +21,7 @@ def case(name, flags, lsm, fixed, loaded, opts, want, probs=(), avail=()):
     gi.kallsyms_has = lambda n: fixed
     gi.module_loaded = lambda n: n in loaded
     gi.module_available = lambda n: n in loaded or n in avail     # never the real machine's modules
+    gi.secctx_generic_persistent = lambda: "gbos_secctx(generic,at boot)" in loaded   # never the real machine's /sys or /etc
     got = gi.addons_plan(opts)
     keys = sorted(g[0] for g in got)
     pr = sorted(g[0] for g in got if g[3])
@@ -44,6 +45,11 @@ case("legacy iptables missing, x_tables built in -> cannot", FULL, ["selinux"], 
 case("Debian: no LEGACY config symbol, but the table modules exist -> nothing", FULL, ["selinux"], None, set(),
      {**GOOD_OPTS, "NETFILTER_XTABLES_LEGACY": None, "IP_NF_NAT": "n"}, [], avail={"x_tables", "iptable_nat"})
 case("the slate: old CPU + AppArmor-only + no tables -> all three", OLD, APP, False, set(), {**GOOD_OPTS, "IP_NF_FILTER": "n"}, ["vexemu", "secctx", "netfilter"])
+NOLSM = ["capability", "landlock", "lockdown", "yama", "bpf"]       # CachyOS: SELinux and AppArmor built in, neither enabled
+case("no active LSM -> secctx (generic)", FULL, NOLSM, None, set(), GOOD_OPTS, ["secctx"])
+case("no active LSM, generic module loaded and at boot -> nothing", FULL, NOLSM, None, {"gbos_secctx(generic,at boot)"}, GOOD_OPTS, [])
+case("no active LSM, only an AppArmor-mode module loaded -> still secctx", FULL, NOLSM, None, {"gbos_secctx"}, GOOD_OPTS, ["secctx"])
+case("no active LSM, no kprobes -> cannot be a module", FULL, NOLSM, None, set(), {**GOOD_OPTS, "KPROBES": "n"}, ["secctx"], ["secctx"])
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
 PY
