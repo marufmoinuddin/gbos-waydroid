@@ -224,7 +224,10 @@ for b in "$STAGE"/bin/*; do
 done
 # system_ext pieces (installed at the real path, never through the absolute /system/... symlink)
 EXTRA_FILES="$EXTRA_FILES $STAGE/sysext-bin/hwservicemanager:system_ext/bin/hwservicemanager:755"
-EXTRA_FILES="$EXTRA_FILES $DONOR/hwservicemanager.rc:system_ext/etc/init/hwservicemanager.rc:644"
+# The donor rc runs /system/system_ext/bin/hwservicemanager (ATV keeps system_ext inside /system). Here that is a symlink and init
+# ignores a missing executable silently on `start`, so HIDL never came up and vold waited forever: use the real path.
+sed 's#/system/system_ext/bin/hwservicemanager#/system_ext/bin/hwservicemanager#' "$DONOR/hwservicemanager.rc" > "$STAGE/hwservicemanager.rc"
+EXTRA_FILES="$EXTRA_FILES $STAGE/hwservicemanager.rc:system_ext/etc/init/hwservicemanager.rc:644"
 EXTRA_FILES="$EXTRA_FILES $W/netd-gb.o:system/etc/bpf-gb/netd.o:644"
 # libservice-connectivity.so patched so the clat BPF SELinux-context check is non-fatal on this
 # no-SELinux (AppArmor) host; bind-mounted over the APEX copy in netbpfload.rc. See patch-clat-selinux.py.
@@ -458,6 +461,7 @@ RC
   /sbin/debugfs -R "cat /etc/init/android.hardware.audio.service.rc" "$img" 2>/dev/null | grep -q "vendor.audio-hal /system/bin/true" || { echo "audio hal rc neutralize failed"; return 1; }
 
   mkdir -p /etc/waydroid-extra/images            # does not exist on a machine that never used extra images
+  rm -f /etc/waydroid-extra/images/vendor.img    # may be a symlink to the user's own image: replace the link, never write through it
   cp "$img" /etc/waydroid-extra/images/vendor.img
 }
 
@@ -531,6 +535,21 @@ for p in /var/lib/waydroid/waydroid_base.prop /var/lib/waydroid/waydroid.prop; d
   # YouTube plays through c2.ffmpeg.av1.decoder (hardware path) with sound.
   sed -i 's/^debug.stagefright.ccodec=.*/debug.stagefright.ccodec=4/' "$p"
 done
+# Leftovers of waydroid_script's houdini / ndk_translation on a machine that ran stock Waydroid before: it puts the ABI list
+# (with 32-bit x86) and a native bridge into waydroid.cfg [properties], `waydroid init -f` keeps them, and Waydroid writes
+# them into both prop files, where they override the image. The 64-bit-only image then has system_server ask for an x86
+# zygote at boot_completed ("Unsupported zygote ABI: x86") and it restarts in a loop. FOUND 2026-12-18. The image brings
+# its own ARM translation, so drop them all (waydroid.cfg is in the config backup gbos-image.sh takes first).
+LEGACY_PROPS='ro.product.cpu.abilist ro.product.cpu.abilist32 ro.product.cpu.abilist64 ro.dalvik.vm.native.bridge
+ ro.enable.native.bridge.exec ro.dalvik.vm.isa.arm ro.dalvik.vm.isa.arm64 ro.vendor.enable.native.bridge.exec
+ ro.vendor.enable.native.bridge.exec64 ro.ndk_translation.version'
+for k in $LEGACY_PROPS; do
+  ke=${k//./\\.}
+  sed -i "/^${ke}[[:space:]]*=/d" /var/lib/waydroid/waydroid.cfg
+  for p in /var/lib/waydroid/waydroid_base.prop /var/lib/waydroid/waydroid.prop; do
+    [ -f "$p" ] && sed -i "/^${ke}=/d" "$p"
+  done
+done
 # `waydroid init` regenerated the container config above; put the settings Android 17 needs back (this function was
 # defined but never called, which a machine that already had these lines in its config hid).
 lxc_tweaks
@@ -560,6 +579,10 @@ rm -rf "$LOGS"; mkdir -p "$LOGS"
 dmesg --follow-new > "$LOGS/kernel.txt" 2>&1 &
 DMESG_PID=$!
 systemctl start waydroid-container
+# sudo drops WAYLAND_DISPLAY, and the compositor is not always wayland-0 (KDE often uses wayland-1): take the user's real socket
+if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  for s in "/run/user/$(id -u "$U")"/wayland-*; do case "$s" in *.lock) continue;; esac; [ -S "$s" ] && { WAYLAND_DISPLAY=${s##*/}; break; }; done
+fi
 sudo -u "$U" XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}" \
   waydroid session start > "$LOGS/session.txt" 2>&1 &
 ( while :; do waydroid logcat 2>/dev/null; sleep 1; done ) > "$LOGS/logcat.txt" 2>&1 &
