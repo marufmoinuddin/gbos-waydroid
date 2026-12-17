@@ -346,12 +346,32 @@ def addons_plan(opts):
                 prob = "the module needs CONFIG_KPROBES; apply kernel/patches/apparmor-cred-getsecid.patch and rebuild instead"
             plan.append(("secctx", "gbos-secctx.py", "AppArmor is the only security module and this kernel cannot give binder a caller security context; "
                          "Android's odsign then aborts in a loop and boot never gets past the boot animation", prob))
+    elif lsm is not None and "apparmor" not in lsm and "selinux" not in lsm and not secctx_generic_persistent():
+        prob = ""
+        if opts is not None and opts.get("KPROBES") != "y":
+            prob = "the module needs CONFIG_KPROBES; boot with AppArmor enabled (lsm=...,apparmor) instead"
+        plan.append(("secctx", "gbos-secctx.py", "neither SELinux nor AppArmor is active, so the kernel cannot name a security context: "
+                     "keystore2 fails and system_server dies in a loop (black screen). Generic mode answers that for Waydroid only", prob))
     if opts is not None:
         addon_dir = "/lib/modules/%s/updates/gbos-netfilter" % os.uname().release
         if not os.path.isdir(addon_dir) and any(not legacy_net_ok(n, opts) for n in LEGACY_NET):
             prob = "x_tables is built into this kernel, so only a rebuild works (kernel-fragment)" if opts.get("NETFILTER_XTABLES") == "y" else ""
             plan.append(("netfilter", "gbos-netfilter-legacy.py", "the legacy iptables tables Android's netd needs are missing from this kernel", prob))
     return plan
+
+
+def secctx_generic_loaded():
+    try:
+        return open("/sys/module/gbos_secctx/parameters/generic").read().strip() == "Y"
+    except OSError:
+        return False
+
+
+def secctx_generic_persistent():
+    """Loaded in generic mode now AND set up to load that way at every boot (a session-only insmod is not enough)."""
+    return (secctx_generic_loaded() and os.path.isfile("/etc/modules-load.d/gbos-secctx.conf")
+            and os.path.isfile("/etc/modprobe.d/gbos-secctx.conf")
+            and os.path.isfile("/lib/modules/%s/updates/gbos-secctx/gbos_secctx.ko" % os.uname().release))
 
 
 def _out(cmd):
@@ -498,6 +518,8 @@ def cmd_addons(a):
         say("")
         say("to build them (no root needed; --tree defaults to /lib/modules/%s/build):" % info["release"])
         say("    gbos-install.py addons --out ~/gbos/addons --build")
+        say("or build and install (asks for sudo) in one go; also the command to run after every kernel update:")
+        say("    gbos-install.py addons --out ~/gbos/addons --build --install")
         return 0
     if not tree or not a.out:
         die("--build needs --out, and --tree when /lib/modules/%s/build is missing" % info["release"])
@@ -521,11 +543,33 @@ def cmd_addons(a):
     if built:
         say("")
         say("built and self-verified. Install them with root (each verifies again against the running kernel and refuses a mismatch):")
-        for key, script, dest in built:
-            say("    sudo %s install --out %s%s" % (os.path.join(KERNEL_DIR, script), dest,
-                                                     "      # then REBOOT: x_tables is in use" if key == "netfilter" else ""))
-        say("")
-        say("then run `gbos-install.py check` again. Order does not matter, except that the netfilter add-on needs its reboot before Waydroid starts.")
+        if a.install:
+            failed = []
+            for key, script, dest in built:
+                say("")
+                say("== installing %s (sudo)" % key)
+                cmd = [sys.executable, os.path.join(KERNEL_DIR, script), "install", "--out", dest]
+                if os.geteuid() != 0:
+                    cmd = ["sudo"] + cmd
+                if subprocess.run(cmd).returncode != 0:
+                    failed.append(key)
+            say("")
+            if failed:
+                say("not installed: %s (see above)" % ", ".join(failed))
+            else:
+                say("installed and loaded: %s.%s" % (", ".join(k for k, _s, _d in built),
+                                                    " REBOOT before starting Waydroid: the netfilter add-on replaces x_tables." if any(k == "netfilter" for k, _s, _d in built) else
+                                                    " Restart Waydroid (waydroid session stop; sudo waydroid container stop; waydroid session start)."))
+            if failed:
+                return 1
+        else:
+            say("built and self-verified. Install them with root (each verifies again against the running kernel and refuses a mismatch):")
+            for key, script, dest in built:
+                say("    sudo %s install --out %s%s" % (os.path.join(KERNEL_DIR, script), dest,
+                                                         "      # then REBOOT: x_tables is in use" if key == "netfilter" else ""))
+            say("")
+            say("or build and install in one go:  gbos-install.py addons --out %s --build --install" % out)
+            say("then run `gbos-install.py check` again. Order does not matter, except that the netfilter add-on needs its reboot before Waydroid starts.")
     return 0 if len(built) == len(todo) and not [p for p in plan if p[3]] else 1
 
 
@@ -868,12 +912,25 @@ def cmd_check(a):
             say("                     apparmor-cred-getsecid.patch (kernel rebuild). See docs/FIX-CATALOG.md entry 23.")
             rep.add("addons", "binder context", "warn", "AppArmor-only kernel without the cred_getsecid fix: boot stops at the boot animation",
                     fix="kernel/gbos-secctx.py")
-    elif lsm is not None:
+    elif lsm is not None and "selinux" in lsm:
         say("  binder context     ok: SELinux is active, which provides it")
         rep.add("addons", "binder context", "ok", "SELinux is active, which provides it")
+    elif lsm is not None:
+        # FOUND 2026-12-18 (CachyOS: CONFIG_LSM=landlock,lockdown,yama,integrity,bpf): SELinux and AppArmor can be compiled in and
+        # still be off. Then nothing implements binder's secid -> context lookup, keystore2 fails, system_server dies in a loop.
+        if secctx_generic_persistent():
+            say("  binder context     ok: no SELinux/AppArmor active, gbos_secctx loaded in generic mode (and at every boot)")
+            rep.add("addons", "binder context", "ok", "no SELinux/AppArmor active, gbos_secctx loaded in generic mode")
+        else:
+            say("  binder context     WARNING: neither SELinux nor AppArmor is active, so the kernel cannot name a security context:")
+            say("                     keystore2 fails, system_server dies in a loop and the screen stays black. The secctx add-on")
+            say("                     (generic mode) fixes it without touching the boot setup: see 'needed here' below.")
+            say("                     See docs/FIX-CATALOG.md entry 23.")
+            rep.add("addons", "binder context", "warn", "no SELinux or AppArmor active: Android's keystore2 cannot work (black screen)",
+                    fix="gbos-install.py addons --out ~/gbos/addons --build --install")
     if plan:
         say("  needed here:       %s" % ", ".join(p[0] for p in plan))
-        say("                     build them in one go:  gbos-install.py addons --tree <your kernel's build tree> --out ~/gbos/addons --build")
+        say("                     build and install them in one go:  gbos-install.py addons --out ~/gbos/addons --build --install")
     elif opts is not None:
         say("  needed here:       none (or already installed)")
     for key, script, why, prob in plan:
@@ -1686,6 +1743,8 @@ def main():
     ad.add_argument("--tree", help="the tree (or linux-headers) the RUNNING kernel was built from (default: /lib/modules/RELEASE/build)")
     ad.add_argument("--out", help="where to put the builds (outside the repository)")
     ad.add_argument("--build", action="store_true", help="build them (default: only say which are needed)")
+    ad.add_argument("--install", action="store_true", help="with --build: install and load what was built (asks for sudo); "
+                    "run this once, and again after every kernel update")
     ad.add_argument("--allow-other", action="store_true", help="build for a kernel that is not the one running here")
     ad.add_argument("--json", action="store_true", help="print what is needed, where the build files are, what to install, and whether modules would load (for the GUI)")
     kf = sub.add_parser("kernel-fragment", help="print the kernel config options GBOS needs, for building your own kernel")

@@ -34,6 +34,7 @@ _spec.loader.exec_module(lib)
 MOD = "gbos_secctx"
 SUBDIR = "updates/gbos-secctx"
 LOADCONF = "/etc/modules-load.d/gbos-secctx.conf"
+OPTCONF = "/etc/modprobe.d/gbos-secctx.conf"         # generic mode only: makes every load (boot, modprobe) pass generic=1
 lib.MOD = MOD            # the shared verify step looks the module up by this name
 die, say, run, tool, sha256, P = lib.die, lib.say, lib.run, lib.tool, lib.sha256, lib.P
 
@@ -45,6 +46,26 @@ def already_fixed():
         return False
 
 
+def no_lsm():
+    """True when neither SELinux nor AppArmor is active (e.g. CachyOS: CONFIG_LSM without them). Then the module runs in
+    generic mode. None when it cannot be told."""
+    try:
+        lsm = open("/sys/kernel/security/lsm").read().strip().split(",")
+    except OSError:
+        return None
+    return "selinux" not in lsm and "apparmor" not in lsm
+
+
+def loaded_mode():
+    """'generic', 'apparmor' or None (not loaded)."""
+    if not loaded():
+        return None
+    try:
+        return "generic" if open("/sys/module/%s/parameters/generic" % MOD).read().strip() == "Y" else "apparmor"
+    except OSError:
+        return "apparmor"                 # an old build without the parameter
+
+
 def loaded():
     return os.path.isdir("/sys/module/" + MOD)
 
@@ -53,9 +74,14 @@ def cmd_build(a):
     tree = os.path.abspath(a.tree)
     info = lib.tree_info(tree)
     cfg = info["cfg"]
-    for opt, why in (("CONFIG_X86_64=y", "x86-64 kernels only"), ("CONFIG_MODULES=y", "this kernel has no module support"),
-                     ("CONFIG_KPROBES=y", "this kernel has no kprobes, which the module needs"),
-                     ("CONFIG_SECURITY_APPARMOR=y", "AppArmor is not built in, so there is nothing to fix")):
+    if not a.generic and no_lsm() and not a.allow_other:
+        say("neither SELinux nor AppArmor is active on this kernel: building for generic mode (loaded with generic=1)")
+        a.generic = True
+    checks = [("CONFIG_X86_64=y", "x86-64 kernels only"), ("CONFIG_MODULES=y", "this kernel has no module support"),
+              ("CONFIG_KPROBES=y", "this kernel has no kprobes, which the module needs")]
+    if not a.generic:
+        checks.append(("CONFIG_SECURITY_APPARMOR=y", "AppArmor is not built in, so there is nothing to fix (a kernel with no active LSM: use --generic)"))
+    for opt, why in checks:
         if opt not in cfg:
             die(why)
     if "CONFIG_MODULE_SIG_FORCE=y" in cfg:
@@ -90,7 +116,7 @@ def cmd_build(a):
     dst = os.path.join(out, "modules", MOD + ".ko")
     shutil.copy2(os.path.join(work, MOD + ".ko"), dst)
     with open(os.path.join(out, "manifest.json"), "w") as f:
-        json.dump({"release": info["release"], "version": info["version"], "sha256": sha256(dst)}, f, indent=2)
+        json.dump({"release": info["release"], "version": info["version"], "sha256": sha256(dst), "generic": bool(a.generic)}, f, indent=2)
     return lib.do_verify(tree, out, info)
 
 
@@ -120,9 +146,20 @@ def cmd_install(a):
     os.chmod(os.path.join(dest, MOD + ".ko"), 0o644)
     lib.depmod(rel)
     os.makedirs(os.path.dirname(P(LOADCONF)), exist_ok=True)
+    generic = bool(man.get("generic"))
     with open(P(LOADCONF), "w") as f:
-        f.write("# written by gbos-secctx.py: answer binder's security-context lookups on an AppArmor-only kernel\n%s\n" % MOD)
-    say("installed %s, ran depmod, and set it to load at every boot (%s)." % (os.path.join(dest, MOD + ".ko"), LOADCONF))
+        f.write("# written by gbos-secctx.py: answer binder's security-context lookups (%s)\n%s\n"
+                % ("no active LSM, generic mode" if generic else "AppArmor-only kernel", MOD))
+    if generic:
+        os.makedirs(os.path.dirname(P(OPTCONF)), exist_ok=True)
+        with open(P(OPTCONF), "w") as f:
+            f.write("# written by gbos-secctx.py: no SELinux/AppArmor active, so use the generic probes\noptions %s generic=1\n" % MOD)
+    elif os.path.isfile(P(OPTCONF)):
+        os.remove(P(OPTCONF))
+    say("installed %s, ran depmod, and set it to load at every boot (%s%s)."
+        % (os.path.join(dest, MOD + ".ko"), LOADCONF, ", options in " + OPTCONF if generic else ""))
+    if lib.ROOT == "/" and not a.no_load and loaded() and (loaded_mode() == "generic") != generic:
+        run([tool("modprobe") or "modprobe", "-r", MOD])      # the wrong mode is loaded (e.g. an older build): replace it
     if lib.ROOT == "/" and not a.no_load and not loaded():
         r = run([tool("modprobe") or "modprobe", MOD])
         if r.returncode != 0:
@@ -146,8 +183,9 @@ def cmd_uninstall(a):
         except OSError:
             pass
         lib.depmod(rel)
-    if os.path.isfile(P(LOADCONF)):
-        os.remove(P(LOADCONF))
+    for conf in (LOADCONF, OPTCONF):
+        if os.path.isfile(P(conf)):
+            os.remove(P(conf))
     say("removed the module and its load-at-boot entry.")
     return 0
 
@@ -159,7 +197,8 @@ def cmd_status(a):
     say("kernel has the AppArmor fix itself: %s" % ("yes (module not needed)" if already_fixed() else "no"))
     say("installed: %s" % ("yes" if os.path.isfile(os.path.join(dest, MOD + ".ko")) else "no"))
     say("at boot:   %s" % ("yes" if os.path.isfile(P(LOADCONF)) else "no"))
-    say("loaded:    %s" % ("yes" if loaded() else "no"))
+    say("loaded:    %s" % ({"generic": "yes (generic mode)", "apparmor": "yes (AppArmor mode)"}.get(loaded_mode(), "no")))
+    say("needed mode on this kernel: %s" % ("generic (no SELinux/AppArmor active)" if no_lsm() else "AppArmor"))
     if loaded():
         try:
             say("lookups answered so far: %s" % open("/sys/module/%s/parameters/served" % MOD).read().strip())
@@ -176,6 +215,8 @@ def main():
     b.add_argument("--tree", required=True)
     b.add_argument("--out", required=True)
     b.add_argument("--allow-other", action="store_true")
+    b.add_argument("--generic", action="store_true",
+                   help="no SELinux or AppArmor active (e.g. CachyOS): build the module that is loaded with  generic=1")
     b.set_defaults(fn=cmd_build)
     v = sub.add_parser("verify")
     v.add_argument("--tree", required=True)
