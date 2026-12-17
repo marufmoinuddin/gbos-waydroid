@@ -151,3 +151,27 @@ It refuses to install on a kernel that already has the patch. Needs `CONFIG_KPRO
 Found while running GBOS on a second machine whose kernel pre-dated the patch (FIX-CATALOG 23). The kprobe has an empty
 `post_handler` on purpose: kprobes without one get "optimized" into a jump, and an optimized probe ignores a handler's change of the
 instruction pointer (the first version of this module silently did nothing for that reason).
+
+## No active LSM at all (CachyOS and similar): generic mode
+
+Some kernels build SELinux and AppArmor in but enable neither (CachyOS: `CONFIG_LSM=landlock,lockdown,yama,integrity,bpf`;
+`/sys/kernel/security/lsm` lists neither). Then two things an AppArmor or SELinux host gives Android are missing:
+
+* binder's caller context (as above): `system_server` dies with `Failed to import secret key ... remote process probably died`;
+* `/proc/<pid>/attr/current`, which keystore2 reads for its own context (`getcon`): `check_keystore_permission: getcon failed ...
+  Invalid argument`, then `Failed to initialize Keystore super keys for user 0`, and `system_server` restarts in a loop (black screen).
+
+`build` notices this and builds for **generic mode** (`--generic` forces it); `install` then also writes
+`/etc/modprobe.d/gbos-secctx.conf` (`options gbos_secctx generic=1`). Generic mode probes the LSM-independent
+`security_secid_to_secctx()` and `security_getprocattr()` ("current"/"prev" only) and answers with `lxc-waydroid`, **only for
+processes in a pid namespace of their own whose hostname is `waydroid`** (module parameter `uts`), so the host and other
+containers (Docker) see no change. The context is a static string, so nothing is allocated for binder; the attr answer is freed by
+its caller as usual. The installer does all of it:
+
+```sh
+installer/gbos-install.py addons --out ~/gbos/addons --build --install    # once, and again after every kernel update
+kernel/gbos-secctx.py status                                              # "loaded: yes (generic mode)"
+```
+
+The alternative is to boot with AppArmor enabled (`lsm=<the current list>,apparmor apparmor=1`) and use the normal mode above;
+that changes the host's boot configuration, which generic mode avoids. Verified on CachyOS 7.3.8 (Rust binder): boot completes.
