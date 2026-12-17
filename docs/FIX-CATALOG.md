@@ -6,7 +6,7 @@ the fix lives in this repository, and how far it has been checked.
 
 **Status words.** *Verified*: seen working on the developer's machine, including across a reboot unless noted.
 *Written, not verified*: the fix exists in the recipe but nobody has recorded it working. *Workaround*: it avoids the
-problem without removing the cause. The sections *Found on a second machine* and *Found during v0.6.0-pre* say where their entries came
+problem without removing the cause. The sections *Found on a second machine*, *Found during v0.6.0-pre* and *Found on the Android 17 vendor image* say where their entries came
 from; the rest were found on the developer's machine. Android internals are
 quoted from the Android 17 Googlebook build `17.CL3B.260622.271.R1`; class and method names in Google's apps are
 obfuscated and change between versions.
@@ -41,6 +41,9 @@ obfuscated and change between versions.
 | Play services shows "System update: Couldn't update" by itself | [33](#33-system-update-couldnt-update) |
 | Fresh install: the phone link stays at "Waiting for connections"; logcat: `Main Tidepool status toggle not enabled` | [34](#34-fresh-install-the-phone-link-waits-for-connections-forever) |
 | GBOS will not stop or restart; `waydroid.log`: "Too many open files" | [35](#35-too-many-open-files-in-waydroids-container-service) |
+| Hundreds of apps killed in the first minutes after a start or wake, with swap nearly empty | [36](#36-android-kills-apps-all-through-startup-while-swap-is-nearly-empty) |
+| Memory use grows to ~100 background processes after boot | [37](#37-background-apps-pile-up-after-boot) |
+| `system_server` crashes after a wake: `ArrayIndexOutOfBoundsException` in `DevicePresenceProcessor` | [38](#38-system-crash-when-the-phone-reconnects-after-sleep) |
 
 ---
 
@@ -477,10 +480,43 @@ link keeper every 5 s while Android was booting or on the login screen: an hour 
 service: [TROUBLESHOOTING](TROUBLESHOOTING.md#sound-memory-shutdown).
 *Where:* `host/phonehub/lib/gbos_env.py`, `host/phonehub/lib/gbos-env.sh`. *Status:* verified on the developer's machine.
 
+## Found on the Android 17 vendor image
+
+### 36. Android kills apps all through startup while swap is nearly empty
+*Symptom:* for the first minutes after a start (and after a laptop wakes) Android kills hundreds of apps (220 in the first
+six minutes, 254 in one minute after a wake), the login screen is started over and over, and the system is
+unresponsive. The kill reason is "watermark breached ... swap is low" with tens of GB of swap free.
+*Cause:* `lmkd` treats swap as compressed RAM (`ro.lmk.swap_compression_ratio`, default 1), so it counts no more free swap than
+there is free RAM. On a PC with a swap partition and swap file that reads as "out of swap" whenever RAM is tight. The
+`swap_free_low_percentage` override in `gb-firstboot.sh` was an earlier workaround for the same misreading.
+*Fix:* `ro.lmk.swap_compression_ratio 0` at `early-init`, which makes it use the real free swap.
+*Where:* `recipe/zzz-googlebook-waydroid.rc`. *Status:* verified on one machine (8 GB RAM, zram + partition + file swap): kills in
+the first six minutes 220 -> 0, login screen starts 26 -> 1. Machines with only zram are unchanged.
+
+### 37. Background apps pile up after boot
+*Symptom:* a few minutes after boot about 100 background processes hold 1.5 GB, and the container's kernel memory is
+about 770 MB (4,000+ threads: stacks and page tables).
+*Cause:* Android's cached-process limit is 1024 here, and with the killer fixed (36) nothing else reclaims them. Boot
+broadcasts start apps such as Docs, Sheets, Slides, Fitbit and Photos, and they stay.
+*Fix:* `device_config put activity_manager max_cached_processes 50`. Android applies it 10 minutes after boot
+(`no_kill_cached_processes_post_boot_completed_duration_millis`, 600000). 32 was tried first; 50 felt better.
+*Where:* `recipe/gb-firstboot.sh`. *Status:* verified on one machine: 97 processes / 4.9 GB (RAM + swap, the container's cgroup)
+a few minutes after boot, 26 / 3.8 GB after the trim, no apps reloading in daily use.
+
+### 38. System crash when the phone reconnects after sleep
+*Symptom:* after a laptop woke, `system_server` died with `ArrayIndexOutOfBoundsException` in `HashMap.keysToArray`, called from
+`DevicePresenceProcessor.setOnDevicePresenceEventListener`; the desktop restarted and came back half logged in.
+*Cause:* the patch for the companion-device race ([PATCHES](../recipe/PATCHES.md)) replays presence over a *copy* of the live set,
+and the copy itself can fail when the set changes under it. It only caught `ConcurrentModificationException`.
+*Fix:* the handler catches `RuntimeException`.
+*Where:* `recipe/patch-services-cdm-race.py` (and the pinned result in `installer/derive_patched.py`). *Status:* built and
+installed; a race, so not provoked on purpose. It affects the Android 16 vendor image the same way.
+
 ---
 
 ## Things that did not work (and why they are worth knowing)
 
+* **Android's app freezer** (`cached_apps_freezer`, which stops cached apps using CPU and pulling pages back out of swap): always off, `Freezer: Unable to read freezer info: Invalid argument`. The kernel's binder driver records a process by its kernel-wide id (`proc->pid = current->tgid`) while Android inside the container asks by its own namespace's id, so the lookup never matches. It needs a kernel change, so no setting fixes it.
 * **Overriding a Google flag with the documented broadcast** (`FLAG_OVERRIDE`): always "Successfully set flag overrides? false", on any package name. The security gate rejects it on a `release-keys` build.
 * **Editing the cross-device app's own flag snapshot** while Play services' shared snapshot exists: no effect (entry 16, step 2).
 * **Hairpin NAT through the virtual Wi-Fi radio:** broken by `mac80211_hwsim` copying conntrack state.

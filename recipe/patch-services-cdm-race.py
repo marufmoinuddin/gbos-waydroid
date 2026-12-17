@@ -10,9 +10,11 @@ reconnect creates a new association, so a presence event for the device that jus
 mid-loop: the iterator throws ConcurrentModificationException and system_server dies (GBOS restarts its whole
 framework and logs the user out). Seen 3 times in one day of reconnects.
 
-The patch iterates copies (new ArrayList(entrySet()), new ArrayList(set)) and catches a
-ConcurrentModificationException from the copy itself (logs "GBOS: presence changed ..." and skips the rest of
-the replay) instead of crashing.
+The patch iterates copies (new ArrayList(entrySet()), new ArrayList(set)) and catches what the copy itself can
+throw when the set changes under it (logs "GBOS: presence changed ..." and skips the rest of the replay) instead of
+crashing. That is not only ConcurrentModificationException: a set that grows during toArray() throws
+ArrayIndexOutOfBoundsException from HashMap.keysToArray (MEASURED 2026-12-16, a reconnect after resume), so the
+handler takes RuntimeException.
 
 Second race, same service (MEASURED 2026-11-30, a Cross-Device reconnect after a network change):
 AssociationStore.broadcastChange() calls mRemoteListeners.broadcast() without a lock, so two association changes
@@ -114,7 +116,7 @@ EDITS = [
 """,
      """    :cond_c4
     :try_end_gbos
-    .catch Ljava/util/ConcurrentModificationException; {:try_start_gbos .. :try_end_gbos} :catch_gbos_cme
+    .catch Ljava/lang/RuntimeException; {:try_start_gbos .. :try_end_gbos} :catch_gbos_cme
 
     return-void
 

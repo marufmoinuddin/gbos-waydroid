@@ -69,6 +69,14 @@ device_config put lmkd_native thrashing_limit_critical 100
 device_config put lmkd_native swap_util_max 100
 setprop lmkd.reinit 1
 
+# Android keeps up to 1024 apps cached in the background by default. Every app that wakes at boot to refresh a widget
+# or reschedule work stays resident: about 100 processes and 1.5 GB, plus the kernel memory for their stacks and
+# page tables. Android only starts trimming 10 minutes after boot. Measured on an 8 GB machine: 97 processes / 4.9 GB
+# a few minutes after boot, 26 / 3.8 GB once trimmed. (Android sets the limit for empty processes to half of this.)
+# Needs the flag sync freeze above, or Google's flag sync could put the default back. Undo: device_config delete
+# activity_manager max_cached_processes
+device_config put activity_manager max_cached_processes 50
+
 # WebView flags (read from this file because build.prop sets ro.debuggable=1). Multi-process WebView 158 with
 # --no-sandbox + NetworkServiceInProcess: Google sign-in reaches the password page AND the Claude Android app runs.
 # DO NOT use --single-process: it aborts the Claude app (render_process_host_impl.cc InSameStoragePartition).
