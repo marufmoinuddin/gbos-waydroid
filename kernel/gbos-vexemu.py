@@ -222,11 +222,16 @@ def do_verify(tree, out, info=None):
     check(vm.startswith(info["release"] + " "), "vermagic is '%s'" % vm)
     lic = run([tool("modinfo") or "modinfo", "-F", "license", ko]).stdout.strip()
     check(lic == "GPL", "license is GPL (it uses GPL-only kernel symbols)")
-    kernel = {s: c for s, (c, _m) in read_symvers(os.path.join(tree, "Module.symvers")).items()}
-    imp = dump_versions(ko)
-    bad = [(s, c, kernel.get(s)) for s, c in imp.items() if kernel.get(s) != c]
-    check(imp and not bad, "all %d imported symbols are exported by the kernel with matching checksums%s"
-          % (len(imp), "" if not bad else "; e.g. %s" % (bad[0],)))
+    if "CONFIG_MODVERSIONS=y" not in info["cfg"]:
+        # No symbol versioning (e.g. CachyOS): modules carry no checksums and the kernel checks none; the vermagic
+        # match above is what it relies on.
+        say("  [ok] kernel built without CONFIG_MODVERSIONS: no symbol checksums to compare")
+    else:
+        kernel = {s: c for s, (c, _m) in read_symvers(os.path.join(tree, "Module.symvers")).items()}
+        imp = dump_versions(ko)
+        bad = [(s, c, kernel.get(s)) for s, c in imp.items() if kernel.get(s) != c]
+        check(imp and not bad, "all %d imported symbols are exported by the kernel with matching checksums%s"
+              % (len(imp), "" if not bad else "; e.g. %s" % (bad[0],)))
     say("RESULT: %s" % ("verified; safe to install" if ok else "NOT VERIFIED; do not install"))
     return 0 if ok else 1
 
